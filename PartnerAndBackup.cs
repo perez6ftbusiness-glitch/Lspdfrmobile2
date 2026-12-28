@@ -169,7 +169,7 @@ namespace BlueLineLSPDFR
             if (fleeingSuspect == null || !fleeingSuspect.Exists()) return;
             foreach (DispatchedUnit u in ActiveUnits)
             {
-                if (u.Role != ServiceRole.PatrolBackup || u.Dismissing) continue;
+                if (u.Role != ServiceRole.PatrolBackup || u.State == UnitState.Dismissing || u.State == UnitState.DrivingAway) continue;
                 if (u.Veh == null || !u.Veh.Exists() || u.CrewPed == null || !u.CrewPed.Exists()) continue;
 
                 u.TargetEntity = fleeingSuspect;
@@ -234,7 +234,7 @@ namespace BlueLineLSPDFR
             int slotIndex = 0;
             foreach (DispatchedUnit existing in ActiveUnits)
             {
-                if (!existing.Dismissing) slotIndex++;
+                if (existing.State != UnitState.Dismissing && existing.State != UnitState.DrivingAway) slotIndex++;
             }
 
             float spawnDist = 52f + (slotIndex * 18f);
