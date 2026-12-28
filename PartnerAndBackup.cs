@@ -126,7 +126,7 @@ namespace BlueLineLSPDFR
 
             Function.Call((Hash)HASH_SET_DRIVER_RACING_MODIFIER, u.CrewPed.Handle, 1.0f);
             Function.Call((Hash)HASH_TASK_VEHICLE_MISSION_COORS_TARGET, u.CrewPed.Handle, u.Veh.Handle,
-                target.X, target.Y, target.Z, 13, speed, DRIVE_STYLE_CODE3, 8.0f, 12.0f, false);
+                target.X, target.Y, target.Z, 4, speed, DRIVE_STYLE_CODE3, 8.0f, 12.0f, false);
             Function.Call(Hash.SET_PED_KEEP_TASK, u.CrewPed.Handle, true);
         }
 
