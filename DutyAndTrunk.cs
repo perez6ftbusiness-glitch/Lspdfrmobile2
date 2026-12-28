@@ -11,8 +11,8 @@ namespace BlueLineLSPDFR
     public class StationLocation
     {
         public string Name;
-        public Vector3 Position;     // Exterior porch / sidewalk duty marker
-        public Vector3 InteriorPos;  // Inside MLO shell
+        public Vector3 Position;
+        public Vector3 InteriorPos;
         public Vector3 ArmorySpot;
         public Vector3 GarageSpawn;
         public float GarageHeading;
@@ -27,7 +27,7 @@ namespace BlueLineLSPDFR
             {
                 Name = "Paleto Bay Sheriff's Office",
                 Position = new Vector3(-447.6f, 6014.4f, 31.7f),
-                InteriorPos = new Vector3(-445.25f, 6013.16f, 30.72f),
+                InteriorPos = new Vector3(-443.8f, 6012.2f, 31.7f),
                 ArmorySpot = new Vector3(-440.5f, 6011.2f, 31.7f),
                 GarageSpawn = new Vector3(-460.5f, 6008.2f, 31.3f),
                 GarageHeading = 315f
@@ -63,7 +63,7 @@ namespace BlueLineLSPDFR
             {
                 Name = "Sandy Shores Sheriff's Office",
                 Position = new Vector3(1851.5f, 3683.8f, 34.2f),
-                InteriorPos = new Vector3(1854.25f, 3686.74f, 33.27f),
+                InteriorPos = new Vector3(1854.25f, 3686.74f, 34.2f),
                 ArmorySpot = new Vector3(1857.2f, 3689.5f, 34.2f),
                 GarageSpawn = new Vector3(1866.0f, 3678.5f, 33.7f),
                 GarageHeading = 210f
@@ -73,10 +73,10 @@ namespace BlueLineLSPDFR
         public static Vehicle CurrentPatrolVehicle = null;
         private static int _tourniquetRemainingMs = 0;
         private static int _lastInteriorCheckMs = 0;
+        private static Vector3 _savedOutsidePos = Vector3.Zero;
 
         public static void InitializeBlips()
         {
-            // Request Paleto Bay Sheriff's interior IPL on startup
             Function.Call(Hash.REQUEST_IPL, "hei_cs1_16_interior_v_sheriff2_milo_");
 
             foreach (StationLocation s in Stations)
@@ -131,6 +131,31 @@ namespace BlueLineLSPDFR
             }
         }
 
+        private static void SafeTeleportEntity(Entity mover, Vector3 dest, float heading, bool isVehicle)
+        {
+            mover.IsPositionFrozen = true;
+            Function.Call(Hash.REQUEST_COLLISION_AT_COORD, dest.X, dest.Y, dest.Z);
+            Function.Call(Hash.SET_ENTITY_COORDS_NO_OFFSET, mover.Handle, dest.X, dest.Y, dest.Z + 0.6f, false, false, false);
+            mover.Heading = heading;
+
+            int start = Game.GameTime;
+            while (!Function.Call<bool>(Hash.HAS_COLLISION_LOADED_AROUND_ENTITY, mover.Handle) && Game.GameTime - start < 2200)
+            {
+                Function.Call(Hash.REQUEST_COLLISION_AT_COORD, dest.X, dest.Y, dest.Z);
+                Script.Wait(40);
+            }
+
+            OutputArgument outZ = new OutputArgument();
+            float finalZ = dest.Z;
+            if (Function.Call<bool>(Hash.GET_GROUND_Z_FOR_3D_COORD, dest.X, dest.Y, dest.Z + 1.2f, outZ, false))
+            {
+                float gz = outZ.GetResult<float>();
+                if (gz > 1.0f && Math.Abs(gz - dest.Z) < 1.5f) finalZ = gz;
+            }
+            Function.Call(Hash.SET_ENTITY_COORDS_NO_OFFSET, mover.Handle, dest.X, dest.Y, finalZ + (isVehicle ? 0.5f : 0.8f), false, false, false);
+            mover.IsPositionFrozen = false;
+        }
+
         public static void FastTravelToStation(StationLocation st)
         {
             if (st == null) return;
@@ -144,30 +169,7 @@ namespace BlueLineLSPDFR
             Function.Call(Hash.DO_SCREEN_FADE_OUT, 350);
             Script.Wait(380);
 
-            Entity mover = inCar ? (Entity)pv : (Entity)player;
-            mover.IsPositionFrozen = true;
-
-            Function.Call(Hash.REQUEST_COLLISION_AT_COORD, dest.X, dest.Y, dest.Z);
-            Function.Call(Hash.SET_ENTITY_COORDS_NO_OFFSET, mover.Handle, dest.X, dest.Y, dest.Z + 0.6f, false, false, false);
-            mover.Heading = hdg;
-
-            int start = Game.GameTime;
-            while (!Function.Call<bool>(Hash.HAS_COLLISION_LOADED_AROUND_ENTITY, mover.Handle) && Game.GameTime - start < 2200)
-            {
-                Function.Call(Hash.REQUEST_COLLISION_AT_COORD, dest.X, dest.Y, dest.Z);
-                Script.Wait(40);
-            }
-
-            // Clamp ground Z strictly within 1.5m of dest.Z so it NEVER snaps onto a roof!
-            OutputArgument outZ = new OutputArgument();
-            float finalZ = dest.Z;
-            if (Function.Call<bool>(Hash.GET_GROUND_Z_FOR_3D_COORD, dest.X, dest.Y, dest.Z + 1.2f, outZ, false))
-            {
-                float gz = outZ.GetResult<float>();
-                if (gz > 1.0f && Math.Abs(gz - dest.Z) < 1.5f)
-                    finalZ = gz;
-            }
-            Function.Call(Hash.SET_ENTITY_COORDS_NO_OFFSET, mover.Handle, dest.X, dest.Y, finalZ + (inCar ? 0.5f : 0.8f), false, false, false);
+            SafeTeleportEntity(inCar ? (Entity)pv : (Entity)player, dest, hdg, inCar);
 
             if (!inCar && pv != null && pv.Exists())
             {
@@ -175,9 +177,7 @@ namespace BlueLineLSPDFR
                 pv.Heading = st.GarageHeading;
             }
 
-            mover.IsPositionFrozen = false;
             UnlockStationInteriorAndDoors(st);
-
             Function.Call(Hash.DO_SCREEN_FADE_IN, 450);
             PoliceData.Notify("~b~[HQ Transfer]~w~ Arrived at ~g~" + st.Name);
         }
@@ -185,7 +185,6 @@ namespace BlueLineLSPDFR
         private static void UnlockStationInteriorAndDoors(StationLocation st)
         {
             if (st == null || st.InteriorPos == Vector3.Zero) return;
-
             Function.Call(Hash.REQUEST_IPL, "hei_cs1_16_interior_v_sheriff2_milo_");
 
             int interiorId = Function.Call<int>(Hash.GET_INTERIOR_AT_COORDS, st.InteriorPos.X, st.InteriorPos.Y, st.InteriorPos.Z);
@@ -209,17 +208,48 @@ namespace BlueLineLSPDFR
         {
             Ped player = Game.Player.Character;
             StationLocation paleto = Stations[0];
-            if (player.Position.DistanceTo(paleto.InteriorPos) > 45f)
+            StationLocation sandy = Stations[4];
+
+            int currentInterior = Function.Call<int>(Hash.GET_INTERIOR_FROM_ENTITY, player.Handle);
+            if (currentInterior != 0)
             {
-                FastTravelToStation(paleto);
+                // Safely return outside to where you entered from
+                Vector3 backPos = _savedOutsidePos != Vector3.Zero ? _savedOutsidePos : paleto.Position;
+                Function.Call(Hash.DO_SCREEN_FADE_OUT, 300);
+                Script.Wait(320);
+                SafeTeleportEntity(player, backPos, 135f, false);
+                Function.Call(Hash.DO_SCREEN_FADE_IN, 350);
+                PoliceData.Notify("~b~Stepped outside Sheriff's Office.");
                 return;
             }
 
+            _savedOutsidePos = player.Position;
+
+            // Check if Paleto Bay has an MLO floor loaded (e.g. Paleto Bay Extended Interior)
             UnlockStationInteriorAndDoors(paleto);
-            bool currentlyInside = player.Position.DistanceTo(paleto.InteriorPos) < 5.5f;
-            Vector3 target = currentlyInside ? paleto.Position : new Vector3(-443.8f, 6012.2f, 31.7f);
-            Function.Call(Hash.SET_ENTITY_COORDS_NO_OFFSET, player.Handle, target.X, target.Y, target.Z, false, false, false);
-            PoliceData.Notify(currentlyInside ? "~b~Stepped outside Paleto Bay Sheriff's Office." : "~g~Entered Paleto Bay Sheriff's Office.");
+            OutputArgument outZ = new OutputArgument();
+            bool hasPaletoFloor = Function.Call<bool>(Hash.GET_GROUND_Z_FOR_3D_COORD,
+                paleto.InteriorPos.X, paleto.InteriorPos.Y, paleto.InteriorPos.Z + 1.0f, outZ, false);
+            float pFloorZ = hasPaletoFloor ? outZ.GetResult<float>() : 0f;
+            int paletoInt = Function.Call<int>(Hash.GET_INTERIOR_AT_COORDS, paleto.InteriorPos.X, paleto.InteriorPos.Y, paleto.InteriorPos.Z);
+
+            Function.Call(Hash.DO_SCREEN_FADE_OUT, 300);
+            Script.Wait(320);
+
+            if (paletoInt != 0 && hasPaletoFloor && pFloorZ > 29.5f && pFloorZ < 33.5f)
+            {
+                SafeTeleportEntity(player, new Vector3(paleto.InteriorPos.X, paleto.InteriorPos.Y, pFloorZ), 315f, false);
+                PoliceData.Notify("~g~Entered Paleto Bay Sheriff's Office.");
+            }
+            else
+            {
+                // Fallback to real Sandy Shores Sheriff's Office interior (v_sheriff) so you never fall in a void!
+                UnlockStationInteriorAndDoors(sandy);
+                SafeTeleportEntity(player, sandy.InteriorPos, 20f, false);
+                PoliceData.Notify("~g~Entered Sheriff Interior~w~ (Install Paleto MLO for Paleto's own rooms).");
+            }
+
+            Function.Call(Hash.DO_SCREEN_FADE_IN, 350);
         }
 
         public static void SpawnPatrolVehicle(string modelName, string label)
@@ -374,7 +404,7 @@ namespace BlueLineLSPDFR
             travelItem.Activated += (s, e) => { menu.Visible = false; FastTravelToStation(Stations[travelItem.SelectedIndex]); };
             menu.Add(travelItem);
 
-            NativeItem enterPaleto = new NativeItem("Enter / Exit Paleto Bay Interior", "Step inside/outside Paleto Sheriff (v_sheriff2).");
+            NativeItem enterPaleto = new NativeItem("Enter / Exit Sheriff Interior", "Step inside real Sheriff HQ (no void fall!).");
             enterPaleto.Activated += (s, e) => { menu.Visible = false; EnterOrExitPaletoSheriff(); };
             menu.Add(enterPaleto);
 
