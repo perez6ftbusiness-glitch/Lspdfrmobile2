@@ -7,11 +7,23 @@ namespace BlueLineLSPDFR
     public static class GlobalAI
     {
         private static int _lastGlobalTick = 0;
+        private static bool _wasOnDuty = false;
 
         public static void TickSlow()
         {
-            if (!PoliceData.OnDuty) return;
+            if (!PoliceData.OnDuty)
+            {
+                if (_wasOnDuty)
+                {
+                    _wasOnDuty = false;
+                    Game.MaxWantedLevel = 5;
+                }
+                return;
+            }
+            _wasOnDuty = true;
 
+            if (Game.MaxWantedLevel != 0)
+                Game.MaxWantedLevel = 0;
             if (Game.Player.WantedLevel > 0)
                 Game.Player.WantedLevel = 0;
 
