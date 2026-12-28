@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using GTA;
 using GTA.Native;
 
 namespace BlueLineLSPDFR
@@ -31,6 +33,88 @@ namespace BlueLineLSPDFR
         public static readonly UiColor BadgeBgRed = new UiColor(96, 22, 26, 235);
         public static readonly UiColor BadgeBgBlue = new UiColor(20, 56, 108, 235);
 
+        // Live Ped Headshot Cache (pedHandle -> headshotHandle)
+        private static readonly Dictionary<int, int> _headshotHandles = new Dictionary<int, int>();
+
+        // Active visual document popup state (Driver License + Reg + Insurance)
+        private static bool _docsVisible = false;
+        private static int _docsExpireMs = 0;
+        private static PedRecord _docsPed = null;
+        private static VehicleRecord _docsVeh = null;
+
+        public static void ShowDocuments(PedRecord pedRec, VehicleRecord vehRec, int durationMs = 9000)
+        {
+            _docsPed = pedRec;
+            _docsVeh = vehRec;
+            _docsVisible = pedRec != null || vehRec != null;
+            _docsExpireMs = Game.GameTime + durationMs;
+            if (pedRec != null) EnsureHeadshot(pedRec.Handle);
+        }
+
+        public static void HideDocuments()
+        {
+            _docsVisible = false;
+        }
+
+        public static string GetHeadshotTxd(int pedHandle)
+        {
+            if (pedHandle <= 0) return null;
+            int hsHandle = EnsureHeadshot(pedHandle);
+            if (hsHandle <= 0) return null;
+
+            bool valid = Function.Call<bool>((Hash)0xA0A9668F1581BE5A, hsHandle); // IS_PEDHEADSHOT_VALID
+            bool ready = Function.Call<bool>((Hash)0x7085228842B13A67, hsHandle); // IS_PEDHEADSHOT_READY
+            if (!valid || !ready) return null;
+
+            return Function.Call<string>((Hash)0xDB4EACD4AD0A5D6B, hsHandle); // GET_PEDHEADSHOT_TXD_STRING
+        }
+
+        private static int EnsureHeadshot(int pedHandle)
+        {
+            int existing;
+            if (_headshotHandles.TryGetValue(pedHandle, out existing))
+            {
+                if (Function.Call<bool>((Hash)0xA0A9668F1581BE5A, existing))
+                    return existing;
+                _headshotHandles.Remove(pedHandle);
+            }
+
+            if (!Function.Call<bool>(Hash.DOES_ENTITY_EXIST, pedHandle)) return 0;
+
+            // Keep cache small for iPad VRAM
+            if (_headshotHandles.Count >= 6) ClearHeadshots();
+
+            int hs = Function.Call<int>((Hash)0x4462658788425076, pedHandle); // REGISTER_PEDHEADSHOT
+            if (hs > 0) _headshotHandles[pedHandle] = hs;
+            return hs;
+        }
+
+        public static void ClearHeadshots()
+        {
+            foreach (KeyValuePair<int, int> kv in _headshotHandles)
+            {
+                if (Function.Call<bool>((Hash)0xA0A9668F1581BE5A, kv.Value))
+                    Function.Call((Hash)0x96B1361D9B24C2FF, kv.Value); // UNREGISTER_PEDHEADSHOT
+            }
+            _headshotHandles.Clear();
+        }
+
+        public static void DrawPedMugshot(int pedHandle, float left, float top, float w, float h)
+        {
+            // Dark frame placeholder
+            Card(left, top, w, h, new UiColor(28, 36, 52, 255), BorderDim);
+            string txd = GetHeadshotTxd(pedHandle);
+            if (!string.IsNullOrEmpty(txd))
+            {
+                Function.Call((Hash)0xE7FFAE5EBF23D890, txd, txd,
+                    left + w * 0.5f, top + h * 0.5f, w, h, 0f, 255, 255, 255, 255);
+            }
+            else
+            {
+                Text("PHOTO", left + w * 0.5f, top + h * 0.40f, 0.20f, TextMuted, 4, 0);
+            }
+        }
+
         public static void Rect(float x, float y, float w, float h, UiColor c)
         {
             Function.Call(Hash.DRAW_RECT, x, y, w, h, c.R, c.G, c.B, c.A);
@@ -52,13 +136,13 @@ namespace BlueLineLSPDFR
         public static void Text(string text, float x, float y, float scale, UiColor c, int font = 0, int justify = 1, float wrapEnd = 0f)
         {
             if (string.IsNullOrEmpty(text)) return;
-            Function.Call((Hash)0x66E0276CC5F6B9DA, font); // SET_TEXT_FONT (0=ChaletLondon, 4=Condensed Bold)
-            Function.Call((Hash)0x07C837F9A01C34C9, scale, scale); // SET_TEXT_SCALE
-            Function.Call((Hash)0xBE6B23FFA53FB442, c.R, c.G, c.B, c.A); // SET_TEXT_COLOUR
-            Function.Call((Hash)0x4E096588B13FFECA, justify); // 0=center, 1=left, 2=right
+            Function.Call((Hash)0x66E0276CC5F6B9DA, font);
+            Function.Call((Hash)0x07C837F9A01C34C9, scale, scale);
+            Function.Call((Hash)0xBE6B23FFA53FB442, c.R, c.G, c.B, c.A);
+            Function.Call((Hash)0x4E096588B13FFECA, justify);
             if (wrapEnd > x && justify == 1)
             {
-                Function.Call((Hash)0x63145D9C883A1A70, x, wrapEnd); // SET_TEXT_WRAP
+                Function.Call((Hash)0x63145D9C883A1A70, x, wrapEnd);
             }
             Function.Call((Hash)0x25FBB336DF1804CB, "STRING");
             Function.Call((Hash)0x6C188BE134E074AA, text);
@@ -77,10 +161,84 @@ namespace BlueLineLSPDFR
             return s.Length <= maxLen ? s : s.Substring(0, maxLen - 2) + "..";
         }
 
+        public static void DrawActiveDocuments()
+        {
+            if (!_docsVisible) return;
+            if (Game.GameTime > _docsExpireMs || VulcanMDT.IsVisible)
+            {
+                _docsVisible = false;
+                return;
+            }
+
+            // Positioned cleanly top-center-right, completely clear of Keypad, Minimap, and D-Pad
+            float left = 0.425f;
+            float top = 0.135f;
+            float cardW = 0.245f;
+
+            if (_docsPed != null)
+            {
+                float cardH = 0.168f;
+                // Authentic San Andreas Driver License card
+                Card(left, top, cardW, cardH, new UiColor(238, 244, 252, 248), new UiColor(30, 82, 168, 255));
+                // Blue top header strip
+                RectTopLeft(left, top, cardW, 0.030f, new UiColor(18, 62, 138, 255));
+                RectTopLeft(left, top + 0.030f, cardW, 0.004f, new UiColor(218, 165, 32, 255)); // Gold stripe
+                Text("SAN ANDREAS", left + 0.008f, top + 0.005f, 0.23f, TextPrimary, 4, 1);
+                Text("DRIVER LICENSE", left + cardW - 0.008f, top + 0.007f, 0.18f, new UiColor(210, 228, 255, 255), 0, 2);
+
+                // Real live ped face mugshot!
+                DrawPedMugshot(_docsPed.Handle, left + 0.008f, top + 0.042f, 0.068f, 0.112f);
+
+                // License details
+                float tx = left + 0.084f;
+                UiColor inkDark = new UiColor(18, 24, 38, 255);
+                UiColor inkMuted = new UiColor(72, 86, 110, 255);
+                UiColor inkRed = new UiColor(185, 28, 28, 255);
+
+                string dlNum = string.Format("DL  S{0:D7}", Math.Abs(_docsPed.FullName.GetHashCode() % 9000000) + 1000000);
+                Text(dlNum, tx, top + 0.040f, 0.22f, inkRed, 4, 1);
+                Text(_docsPed.FullName.ToUpper(), tx, top + 0.062f, 0.26f, inkDark, 4, 1);
+                Text("DOB: " + _docsPed.DOB, tx, top + 0.086f, 0.20f, inkMuted, 0, 1);
+                Text("SEX: " + _docsPed.Gender + "  •  CLASS C", tx, top + 0.104f, 0.19f, inkMuted, 0, 1);
+                Text(Clip(_docsPed.Address, 24), tx, top + 0.122f, 0.18f, inkMuted, 0, 1);
+
+                bool licOk = _docsPed.License == LicenseStatus.Valid;
+                Badge(_docsPed.License.ToString().ToUpper(), tx, top + 0.140f, 0.072f, 0.021f,
+                    licOk ? BadgeBgGreen : BadgeBgRed, licOk ? StatusGreen : StatusRed);
+
+                if (_docsPed.HasWarrant)
+                    Badge("WARRANT", tx + 0.078f, top + 0.140f, 0.068f, 0.021f, BadgeBgRed, StatusRed);
+                else if (_docsPed.OnProbation)
+                    Badge("PROBATN", tx + 0.078f, top + 0.140f, 0.068f, 0.021f, BadgeBgAmber, StatusAmber);
+
+                top += cardH + 0.010f;
+            }
+
+            if (_docsVeh != null)
+            {
+                float rH = 0.098f;
+                // Registration & Insurance slip card
+                Card(left, top, cardW, rH, new UiColor(246, 248, 250, 244), BorderDim);
+                RectTopLeft(left, top, cardW, 0.023f, new UiColor(28, 38, 56, 255));
+                Text("REGISTRATION & PROOF OF INSURANCE", left + 0.008f, top + 0.004f, 0.19f, TextPrimary, 4, 1);
+
+                UiColor inkDark = new UiColor(18, 24, 38, 255);
+                UiColor inkMuted = new UiColor(72, 86, 110, 255);
+                Text(_docsVeh.Plate + "  •  " + Clip(_docsVeh.ModelName.ToUpper(), 14), left + 0.008f, top + 0.029f, 0.23f, inkDark, 4, 1);
+                Text("Owner: " + Clip(_docsVeh.OwnerName, 22), left + 0.008f, top + 0.050f, 0.19f, inkMuted, 0, 1);
+
+                Badge(_docsVeh.RegistrationValid ? "REG VALID" : "REG EXPIRED", left + 0.008f, top + 0.070f, 0.074f, 0.021f,
+                    _docsVeh.RegistrationValid ? BadgeBgGreen : BadgeBgAmber, _docsVeh.RegistrationValid ? StatusGreen : StatusAmber);
+                Badge(_docsVeh.InsuranceValid ? "INS VALID" : "NO INS", left + 0.088f, top + 0.070f, 0.072f, 0.021f,
+                    _docsVeh.InsuranceValid ? BadgeBgGreen : BadgeBgAmber, _docsVeh.InsuranceValid ? StatusGreen : StatusAmber);
+                if (_docsVeh.IsStolen)
+                    Badge("STOLEN", left + 0.166f, top + 0.070f, 0.068f, 0.021f, BadgeBgRed, StatusRed);
+            }
+        }
+
         public static void DrawPatrolHud(bool onDuty, string callsign, string callTitle, bool callPending, bool bleeding,
             bool showAlpr, string alprPlate, string alprModel, string alprStatus, int alprAlertLevel)
         {
-            // Slim top-center status bar (clear of all iPad touch buttons)
             float barW = 0.27f;
             float barH = 0.036f;
             float barLeft = 0.365f;
@@ -108,7 +266,6 @@ namespace BlueLineLSPDFR
                 Badge("PATROL", barLeft + barW - 0.088f, barTop + 0.006f, 0.080f, 0.024f, BadgeBgGreen, StatusGreen);
             }
 
-            // Compact live ALPR mini-strip right underneath when driving cruiser
             if (showAlpr && onDuty)
             {
                 float aTop = barTop + barH + 0.008f;
@@ -125,6 +282,8 @@ namespace BlueLineLSPDFR
                     Badge(Clip(alprStatus, 10), barLeft + barW - 0.078f, aTop + 0.005f, 0.072f, 0.022f, bBg, bFg);
                 }
             }
+
+            DrawActiveDocuments();
         }
     }
 }
