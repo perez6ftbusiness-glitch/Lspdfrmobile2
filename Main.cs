@@ -16,7 +16,9 @@ namespace BlueLineLSPDFR
         private static extern short GetAsyncKeyState(int vKey);
 
         private const int VK_F7 = 0x76;
+        private const int VK_B = 0x42;
         private bool _f7WasDown = false;
+        private bool _bWasDown = false;
 
         private readonly ObjectPool _pool = new ObjectPool();
         private NativeMenu _mainMenu;
@@ -70,10 +72,10 @@ namespace BlueLineLSPDFR
             StyleMenu(_calloutMenu);
 
             LinkSubmenu("Duty & Trunk Arsenal", "10-41/42, Vest, Rifle, Shotgun & Tourniquet", _dutyMenu);
-            LinkSubmenu("Wardrobe & Fleet", "Custom EUP Vests, Belts, Hats & Patrol Cars", _wardrobeMenu);
-            LinkSubmenu("Traffic Stop & ALPR", "Parallel curb stops, felony stop & photo ID", _stopMenu);
-            LinkSubmenu("Suspect & Evidence", "Animated cuff, search, kneel & rear-door load", _suspectMenu);
-            LinkSubmenu("Backup & Units", "Custom Partner, Code 3, EMS, Fire, Coroner, Tow", _backupMenu);
+            LinkSubmenu("Wardrobe & Fleet", "Your 4 Add-On Cars & Uniforms", _wardrobeMenu);
+            LinkSubmenu("Traffic Stop & ALPR", "Parallel curb stops, DUI & photo ID", _stopMenu);
+            LinkSubmenu("Suspect & Evidence", "Animated cuff, search, DUI & rear-door load", _suspectMenu);
+            LinkSubmenu("Backup & Units", "Partner, Code 3, SWAT, K9, Air-1, EMS, Tow", _backupMenu);
             LinkSubmenu("Dispatch Callouts", "Accept, trigger or clear 911 callouts", _calloutMenu);
 
             NativeItem mdtItem = new NativeItem("Vulcan MDT Tablet", "Dark-mode records, mugshots, report & docket.");
@@ -156,8 +158,44 @@ namespace BlueLineLSPDFR
             DrawStationMarkersAndPrompts();
         }
 
+        private void AcceptCalloutWithRecommendedBackup()
+        {
+            CalloutType accepted = Callouts.PendingType;
+            Callouts.AcceptPendingCallout();
+
+            if (accepted == CalloutType.ArmedRobbery)
+            {
+                PartnerAndBackup.DispatchService(ServiceRole.LocalPatrol, 3);
+                PartnerAndBackup.DispatchService(ServiceRole.SheriffBackup, 3);
+            }
+            else if (accepted == CalloutType.StolenSupercar)
+            {
+                PartnerAndBackup.DispatchService(ServiceRole.StatePatrol, 3);
+                PartnerAndBackup.DispatchService(ServiceRole.AirSupport, 3);
+            }
+            else if (accepted == CalloutType.ShotsFired)
+            {
+                PartnerAndBackup.DispatchCode3AllUnits();
+                PartnerAndBackup.DispatchService(ServiceRole.EMS, 3);
+            }
+            else if (accepted == CalloutType.StolenArmoredTruck)
+            {
+                PartnerAndBackup.DispatchService(ServiceRole.SwatTeam, 3);
+                PartnerAndBackup.DispatchService(ServiceRole.AirSupport, 3);
+            }
+            else if (accepted == CalloutType.NarcoticsDeal)
+            {
+                PartnerAndBackup.DispatchService(ServiceRole.K9Unit, 2);
+            }
+            else if (accepted == CalloutType.DrunkDriver || accepted == CalloutType.DomesticDisturbance)
+            {
+                PartnerAndBackup.DispatchService(ServiceRole.LocalPatrol, 2);
+            }
+        }
+
         private void HandleTouchAndControllerInputs()
         {
+            // F7 toggles Main BlueLine Menu (or closes Vulcan MDT tablet)
             short f7State = GetAsyncKeyState(VK_F7);
             bool f7Down = (f7State & 0x8000) != 0;
             bool f7Tapped = (f7State & 0x0001) != 0;
@@ -170,6 +208,23 @@ namespace BlueLineLSPDFR
                 return;
             }
             _f7WasDown = f7Down;
+
+            // B accepts pending 911 callout ANYWHERE (driving, stopped, or on foot) + auto-dispatches recommended backup!
+            short bState = GetAsyncKeyState(VK_B);
+            bool bDown = (bState & 0x8000) != 0;
+            bool bTapped = (bState & 0x0001) != 0;
+            if (((bDown && !_bWasDown) || (!bDown && !_bWasDown && bTapped))
+                && PoliceData.OnDuty
+                && Callouts.PendingType != CalloutType.None
+                && !IsAnyMenuOpen()
+                && Game.GameTime - _lastInputMs >= 280)
+            {
+                _lastInputMs = Game.GameTime;
+                _bWasDown = bDown;
+                AcceptCalloutWithRecommendedBackup();
+                return;
+            }
+            _bWasDown = bDown;
 
             if (VulcanMDT.IsVisible) return;
 
@@ -271,12 +326,6 @@ namespace BlueLineLSPDFR
                     {
                         _lastInputMs = Game.GameTime;
                         _suspectMenu.Visible = true;
-                        return;
-                    }
-                    if (Callouts.PendingType != CalloutType.None)
-                    {
-                        _lastInputMs = Game.GameTime;
-                        Callouts.AcceptPendingCallout();
                         return;
                     }
                 }
