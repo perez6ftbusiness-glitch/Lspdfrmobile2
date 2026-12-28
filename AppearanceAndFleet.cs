@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.IO;
 using GTA;
 using GTA.Math;
 using GTA.Native;
@@ -29,10 +28,6 @@ namespace BlueLineLSPDFR
     {
         public string Name;
         public string VehicleModel;
-        public int PrimaryColor;
-        public int SecondaryColor;
-        public int Livery;
-        public int WindowTint;
         public bool AllExtrasOn;
     }
 
@@ -49,28 +44,24 @@ namespace BlueLineLSPDFR
 
         public static FleetPreset CurrentFleet = new FleetPreset
         {
-            Name = "LSPD Interceptor (Blk/Wht)",
-            VehicleModel = "police3",
-            PrimaryColor = 0,
-            SecondaryColor = 111,
-            Livery = 0,
-            WindowTint = 2,
+            Name = "Police Cruiser Utility (polnscout)",
+            VehicleModel = "polnscout",
             AllExtrasOn = true
         };
 
-        // Add-on cars loaded dynamically from fleet.txt (one spawn name per line!)
-        public static readonly List<string> ValidAddOnCars = new List<string>();
-        public static bool UseAddOnsForAi = true;
-        private static int _lastRandomAddOnIdx = -1;
-        private static bool _fleetLoaded = false;
-
-        private static readonly string[] FleetPaths = {
-            @"scripts\BlueLineLSPDFR\fleet.txt",
-            @"mods\scripthook\scripts\BlueLineLSPDFR\fleet.txt",
-            @"BlueLineLSPDFR\fleet.txt",
-            @"scripts\fleet.txt",
-            @"fleet.txt"
+        // ONLY your 4 circled add-on patrol cars!
+        public static readonly string[] LspdPatrolPool = { "polnscout", "polnscout3" };
+        public static readonly string[] BcsoPatrolPool = { "bcsoalamo", "bcsostanier" };
+        public static readonly List<string> ValidAddOnCars = new List<string>
+        {
+            "polnscout",
+            "polnscout3",
+            "bcsoalamo",
+            "bcsostanier"
         };
+
+        public static bool UseAddOnsForAi = true;
+        private static int _lastRandomIdx = -1;
 
         public static readonly List<OutfitPreset> OutfitPresets = new List<OutfitPreset>
         {
@@ -87,13 +78,6 @@ namespace BlueLineLSPDFR
             },
             new OutfitPreset
             {
-                Name = "Freemode Sheriff (M)", Model = PedHash.FreemodeMale01, IsFreemode = true,
-                TopDraw = 55, TopTex = 1, UnderDraw = 58, UnderTex = 0, LegsDraw = 35, LegsTex = 0,
-                ShoesDraw = 25, ShoesTex = 0, ArmorDraw = 12, ArmorTex = 3, AccDraw = 0, AccTex = 0,
-                DecalDraw = 8, DecalTex = 0, HatDraw = 13, HatTex = 0, GlassesDraw = -1, GlassesTex = 0
-            },
-            new OutfitPreset
-            {
                 Name = "Freemode Female (F)", Model = PedHash.FreemodeFemale01, IsFreemode = true,
                 TopDraw = 48, TopTex = 0, UnderDraw = 35, UnderTex = 0, LegsDraw = 34, LegsTex = 0,
                 ShoesDraw = 25, ShoesTex = 0, ArmorDraw = 18, ArmorTex = 0, AccDraw = 0, AccTex = 0,
@@ -103,115 +87,31 @@ namespace BlueLineLSPDFR
 
         public static readonly List<FleetPreset> FleetPresets = new List<FleetPreset>
         {
-            new FleetPreset { Name = "LSPD Interceptor", VehicleModel = "police3", PrimaryColor = 0, SecondaryColor = 111, Livery = 0, WindowTint = 2, AllExtrasOn = true },
-            new FleetPreset { Name = "LSPD Cruiser", VehicleModel = "police", PrimaryColor = 0, SecondaryColor = 111, Livery = 0, WindowTint = 2, AllExtrasOn = true },
-            new FleetPreset { Name = "LSPD Buffalo", VehicleModel = "police2", PrimaryColor = 0, SecondaryColor = 111, Livery = 0, WindowTint = 2, AllExtrasOn = true },
-            new FleetPreset { Name = "Sheriff SUV (Tahoe)", VehicleModel = "sheriff2", PrimaryColor = 111, SecondaryColor = 0, Livery = 0, WindowTint = 2, AllExtrasOn = true },
-            new FleetPreset { Name = "Sheriff Cruiser", VehicleModel = "sheriff", PrimaryColor = 111, SecondaryColor = 104, Livery = 0, WindowTint = 2, AllExtrasOn = true },
-            new FleetPreset { Name = "Unmarked Stealth", VehicleModel = "police4", PrimaryColor = 12, SecondaryColor = 12, Livery = 0, WindowTint = 1, AllExtrasOn = true },
-            new FleetPreset { Name = "FIB Buffalo", VehicleModel = "fbi", PrimaryColor = 141, SecondaryColor = 141, Livery = 0, WindowTint = 1, AllExtrasOn = true },
-            new FleetPreset { Name = "FIB Granger SUV", VehicleModel = "fbi2", PrimaryColor = 0, SecondaryColor = 0, Livery = 0, WindowTint = 1, AllExtrasOn = true },
-            new FleetPreset { Name = "Park Ranger SUV", VehicleModel = "pranger", PrimaryColor = 111, SecondaryColor = 53, Livery = 0, WindowTint = 2, AllExtrasOn = true },
-            new FleetPreset { Name = "Police Motorbike", VehicleModel = "policeb", PrimaryColor = 111, SecondaryColor = 0, Livery = 0, WindowTint = 0, AllExtrasOn = true }
+            new FleetPreset { Name = "Police Cruiser Utility (polnscout)", VehicleModel = "polnscout", AllExtrasOn = true },
+            new FleetPreset { Name = "Police Cruiser Utility Slicktop (polnscout3)", VehicleModel = "polnscout3", AllExtrasOn = true },
+            new FleetPreset { Name = "BCSO Alamo 2015 (bcsoalamo)", VehicleModel = "bcsoalamo", AllExtrasOn = true },
+            new FleetPreset { Name = "BCSO Stanier (bcsostanier)", VehicleModel = "bcsostanier", AllExtrasOn = true }
         };
-
-        private static readonly int[] ColorChoices = { 0, 12, 111, 141, 64, 53, 104, 15, 27 };
-        private static readonly string[] ColorNames = { "Black", "Matte Black", "White", "Midnight Blue", "Police Blue", "Ranger Green", "Sheriff Tan", "Graphite", "Red" };
-
-        public static void EnsureFleetLoaded()
-        {
-            if (_fleetLoaded) return;
-            ReloadAddOnFleet(false);
-        }
-
-        public static void ReloadAddOnFleet(bool announce)
-        {
-            _fleetLoaded = true;
-            ValidAddOnCars.Clear();
-
-            string foundPath = null;
-            foreach (string path in FleetPaths)
-            {
-                try
-                {
-                    if (File.Exists(path)) { foundPath = path; break; }
-                }
-                catch { }
-            }
-
-            if (foundPath == null)
-            {
-                // Auto-create a helpful template fleet.txt inside scripts/BlueLineLSPDFR/
-                try
-                {
-                    string dir = @"scripts\BlueLineLSPDFR";
-                    if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
-                    string target = Path.Combine(dir, "fleet.txt");
-                    string template =
-                        "# BlueLine LSPDFR — Add-On Emergency Cars List\r\n" +
-                        "# Put ONE vehicle spawn name per line (lines starting with # are ignored).\r\n" +
-                        "# AI backup units will pick randomly from all valid cars below!\r\n" +
-                        "police\r\n" +
-                        "police2\r\n" +
-                        "police3\r\n" +
-                        "police4\r\n" +
-                        "sheriff\r\n" +
-                        "sheriff2\r\n" +
-                        "fbi\r\n" +
-                        "fbi2\r\n" +
-                        "pranger\r\n";
-                    File.WriteAllText(target, template);
-                    foundPath = target;
-                }
-                catch { }
-            }
-
-            if (foundPath != null)
-            {
-                try
-                {
-                    string[] lines = File.ReadAllLines(foundPath);
-                    foreach (string raw in lines)
-                    {
-                        string line = raw.Trim();
-                        if (string.IsNullOrEmpty(line) || line.StartsWith("#") || line.StartsWith("//")) continue;
-                        Model m = new Model(line);
-                        if (m.IsValid && m.IsInCdImage && !ValidAddOnCars.Contains(line))
-                        {
-                            ValidAddOnCars.Add(line);
-                        }
-                    }
-                }
-                catch { }
-            }
-
-            // Always ensure vanilla fallback cars exist if file is empty/unreadable
-            if (ValidAddOnCars.Count == 0)
-            {
-                string[] fallback = { "police", "police2", "police3", "police4", "sheriff", "sheriff2" };
-                foreach (string f in fallback)
-                {
-                    Model m = new Model(f);
-                    if (m.IsValid && m.IsInCdImage) ValidAddOnCars.Add(f);
-                }
-            }
-
-            if (announce)
-            {
-                PoliceData.Notify("~b~[Fleet]~w~ Loaded ~g~" + ValidAddOnCars.Count + "~w~ valid patrol car(s) from fleet.txt!");
-            }
-        }
 
         public static string GetRandomAiPatrolCar(string fallbackModel)
         {
-            EnsureFleetLoaded();
-            if (!UseAddOnsForAi || ValidAddOnCars.Count == 0) return fallbackModel;
-            if (ValidAddOnCars.Count == 1) return ValidAddOnCars[0];
+            if (!UseAddOnsForAi) return fallbackModel;
+            string[] pool = ValidAddOnCars.ToArray();
+            if (pool.Length == 0) return fallbackModel;
+            int idx = PoliceData.Rng.Next(pool.Length);
+            if (pool.Length > 1 && idx == _lastRandomIdx) idx = (idx + 1) % pool.Length;
+            _lastRandomIdx = idx;
+            return pool[idx];
+        }
 
-            int idx = PoliceData.Rng.Next(ValidAddOnCars.Count);
-            if (idx == _lastRandomAddOnIdx) idx = (idx + 1) % ValidAddOnCars.Count;
-            _lastRandomAddOnIdx = idx;
-            return ValidAddOnCars[idx];
+        public static string GetRandomLspdCar()
+        {
+            return UseAddOnsForAi ? LspdPatrolPool[PoliceData.Rng.Next(LspdPatrolPool.Length)] : "police3";
+        }
+
+        public static string GetRandomBcsoCar()
+        {
+            return UseAddOnsForAi ? BcsoPatrolPool[PoliceData.Rng.Next(BcsoPatrolPool.Length)] : "sheriff2";
         }
 
         public static void ApplyPresetToPlayer(OutfitPreset preset)
@@ -242,7 +142,6 @@ namespace BlueLineLSPDFR
         public static void ApplyComponentsToPed(Ped p, OutfitPreset o)
         {
             if (p == null || !p.Exists() || o == null || !o.IsFreemode) return;
-
             SafeSetComp(p, 11, o.TopDraw, o.TopTex);
             SafeSetComp(p, 8, o.UnderDraw, o.UnderTex);
             SafeSetComp(p, 4, o.LegsDraw, o.LegsTex);
@@ -250,10 +149,8 @@ namespace BlueLineLSPDFR
             SafeSetComp(p, 9, o.ArmorDraw, o.ArmorTex);
             SafeSetComp(p, 7, o.AccDraw, o.AccTex);
             SafeSetComp(p, 10, o.DecalDraw, o.DecalTex);
-
             if (o.HatDraw < 0) Function.Call(Hash.CLEAR_PED_PROP, p.Handle, 0);
             else SafeSetProp(p, 0, o.HatDraw, o.HatTex);
-
             if (o.GlassesDraw < 0) Function.Call(Hash.CLEAR_PED_PROP, p.Handle, 1);
             else SafeSetProp(p, 1, o.GlassesDraw, o.GlassesTex);
         }
@@ -302,14 +199,7 @@ namespace BlueLineLSPDFR
 
         public static void ApplyFleetStyleToVehicle(Vehicle v)
         {
-            if (v == null || !v.Exists() || CurrentFleet == null) return;
-            Function.Call(Hash.SET_VEHICLE_COLOURS, v.Handle, CurrentFleet.PrimaryColor, CurrentFleet.SecondaryColor);
-            Function.Call(Hash.SET_VEHICLE_WINDOW_TINT, v.Handle, CurrentFleet.WindowTint);
-
-            int livCount = Function.Call<int>(Hash.GET_VEHICLE_LIVERY_COUNT, v.Handle);
-            if (livCount > 0)
-                Function.Call(Hash.SET_VEHICLE_LIVERY, v.Handle, ((CurrentFleet.Livery % livCount) + livCount) % livCount);
-
+            if (v == null || !v.Exists()) return;
             for (int extra = 1; extra <= 12; extra++)
             {
                 if (Function.Call<bool>(Hash.DOES_EXTRA_EXIST, v.Handle, extra))
@@ -332,15 +222,7 @@ namespace BlueLineLSPDFR
                 vm.Request(800);
             }
             Vehicle v = World.CreateVehicle(vm, pos, heading);
-            if (v != null && v.Exists())
-            {
-                // Preserve add-on car's custom livery/colors unless player picks a preset override
-                for (int extra = 1; extra <= 12; extra++)
-                {
-                    if (Function.Call<bool>(Hash.DOES_EXTRA_EXIST, v.Handle, extra))
-                        Function.Call(Hash.SET_VEHICLE_EXTRA, v.Handle, extra, !CurrentFleet.AllExtrasOn);
-                }
-            }
+            if (v != null && v.Exists()) ApplyFleetStyleToVehicle(v);
             return v;
         }
 
@@ -359,82 +241,38 @@ namespace BlueLineLSPDFR
 
         public static NativeMenu BuildMenu(ObjectPool pool)
         {
-            EnsureFleetLoaded();
-
-            NativeMenu menu = new NativeMenu("Wardrobe & Fleet", "Uniforms & Add-On Cars");
+            NativeMenu menu = new NativeMenu("Wardrobe & Fleet", "Your 4 Patrol Cars & Uniforms");
             pool.Add(menu);
-
-            // Add-on cars spawn selector from fleet.txt
-            string[] addOnArr = ValidAddOnCars.Count > 0 ? ValidAddOnCars.ToArray() : new string[] { "police3" };
-            NativeListItem<string> addOnList = new NativeListItem<string>("Add-On Fleet (fleet.txt)", "Spawn any car listed in fleet.txt!", addOnArr);
-            addOnList.Activated += (s, e) =>
-            {
-                string chosen = addOnList.SelectedItem;
-                CurrentFleet.VehicleModel = chosen;
-                DutyAndTrunk.SpawnPatrolVehicle(chosen, chosen.ToUpper());
-            };
-            menu.Add(addOnList);
-
-            NativeCheckboxItem aiAddOns = new NativeCheckboxItem("AI Uses Add-On Cars Randomly", "Backup picks randomly from fleet.txt!", UseAddOnsForAi);
-            aiAddOns.CheckboxChanged += (s, e) => UseAddOnsForAi = aiAddOns.Checked;
-            menu.Add(aiAddOns);
-
-            NativeItem reloadFleet = new NativeItem("Reload fleet.txt", "Re-reads scripts/BlueLineLSPDFR/fleet.txt.");
-            reloadFleet.Activated += (s, e) =>
-            {
-                ReloadAddOnFleet(true);
-                addOnList.Items.Clear();
-                foreach (string c in ValidAddOnCars) addOnList.Items.Add(c);
-            };
-            menu.Add(reloadFleet);
-
-            string[] outfitNames = new string[OutfitPresets.Count];
-            for (int i = 0; i < OutfitPresets.Count; i++) outfitNames[i] = OutfitPresets[i].Name;
-            NativeListItem<string> presetItem = new NativeListItem<string>("Player Uniform", "Built-in LSPD/BCSO/SAHP/SWAT or Freemode.", outfitNames);
-            presetItem.Activated += (s, e) => ApplyPresetToPlayer(OutfitPresets[presetItem.SelectedIndex]);
-            menu.Add(presetItem);
 
             string[] fleetNames = new string[FleetPresets.Count];
             for (int i = 0; i < FleetPresets.Count; i++) fleetNames[i] = FleetPresets[i].Name;
-            NativeListItem<string> fleetItem = new NativeListItem<string>("Default Patrol Cars", "Built-in GTA V emergency fleet.", fleetNames);
+            NativeListItem<string> fleetItem = new NativeListItem<string>("Spawn Patrol Car", "Your 4 selected add-on cars.", fleetNames);
             fleetItem.Activated += (s, e) =>
             {
                 FleetPreset fp = FleetPresets[fleetItem.SelectedIndex];
-                CurrentFleet = new FleetPreset
-                {
-                    Name = fp.Name, VehicleModel = fp.VehicleModel, PrimaryColor = fp.PrimaryColor,
-                    SecondaryColor = fp.SecondaryColor, Livery = fp.Livery, WindowTint = fp.WindowTint, AllExtrasOn = fp.AllExtrasOn
-                };
+                CurrentFleet = new FleetPreset { Name = fp.Name, VehicleModel = fp.VehicleModel, AllExtrasOn = fp.AllExtrasOn };
                 DutyAndTrunk.SpawnPatrolVehicle(fp.VehicleModel, fp.Name);
                 if (DutyAndTrunk.CurrentPatrolVehicle != null && DutyAndTrunk.CurrentPatrolVehicle.Exists())
                     ApplyFleetStyleToVehicle(DutyAndTrunk.CurrentPatrolVehicle);
+                PoliceData.Notify("~b~[Fleet]~w~ Spawned: " + fp.Name);
             };
             menu.Add(fleetItem);
 
-            NativeListItem<string> priColor = new NativeListItem<string>("Car Primary Color", "Cycle cruiser body color.", ColorNames);
-            priColor.Activated += (s, e) =>
-            {
-                CurrentFleet.PrimaryColor = ColorChoices[priColor.SelectedIndex];
-                Vehicle pv = DutyAndTrunk.GetPlayerPatrolVehicle();
-                if (pv != null) ApplyFleetStyleToVehicle(pv);
-            };
-            menu.Add(priColor);
-
-            NativeListItem<string> secColor = new NativeListItem<string>("Car Secondary Color", "Cycle doors/roof/trim color.", ColorNames);
-            secColor.Activated += (s, e) =>
-            {
-                CurrentFleet.SecondaryColor = ColorChoices[secColor.SelectedIndex];
-                Vehicle pv = DutyAndTrunk.GetPlayerPatrolVehicle();
-                if (pv != null) ApplyFleetStyleToVehicle(pv);
-            };
-            menu.Add(secColor);
+            NativeCheckboxItem aiAddOns = new NativeCheckboxItem("AI Uses Your 4 Cars Randomly", "polnscout, polnscout3, bcsoalamo, bcsostanier", UseAddOnsForAi);
+            aiAddOns.CheckboxChanged += (s, e) => UseAddOnsForAi = aiAddOns.Checked;
+            menu.Add(aiAddOns);
 
             NativeItem nextLivery = new NativeItem("Cycle Car Livery", "Switches decal/livery on patrol car.");
             nextLivery.Activated += (s, e) =>
             {
-                CurrentFleet.Livery++;
                 Vehicle pv = DutyAndTrunk.GetPlayerPatrolVehicle();
-                if (pv != null) ApplyFleetStyleToVehicle(pv);
+                if (pv == null || !pv.Exists()) return;
+                int cnt = Function.Call<int>(Hash.GET_VEHICLE_LIVERY_COUNT, pv.Handle);
+                if (cnt > 0)
+                {
+                    int cur = Function.Call<int>(Hash.GET_VEHICLE_LIVERY, pv.Handle);
+                    Function.Call(Hash.SET_VEHICLE_LIVERY, pv.Handle, (cur + 1) % cnt);
+                }
             };
             menu.Add(nextLivery);
 
@@ -446,6 +284,12 @@ namespace BlueLineLSPDFR
                 if (pv != null) ApplyFleetStyleToVehicle(pv);
             };
             menu.Add(extrasItem);
+
+            string[] outfitNames = new string[OutfitPresets.Count];
+            for (int i = 0; i < OutfitPresets.Count; i++) outfitNames[i] = OutfitPresets[i].Name;
+            NativeListItem<string> presetItem = new NativeListItem<string>("Player Uniform", "Built-in LSPD/BCSO/SAHP/SWAT.", outfitNames);
+            presetItem.Activated += (s, e) => ApplyPresetToPlayer(OutfitPresets[presetItem.SelectedIndex]);
+            menu.Add(presetItem);
 
             return menu;
         }
