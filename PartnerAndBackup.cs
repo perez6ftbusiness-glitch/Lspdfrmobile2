@@ -23,7 +23,7 @@ namespace BlueLineLSPDFR
         TowTruck
     }
 
-    public enum UnitState { EnRoute, Escorting, Chasing, Remounting, Exiting, WalkingToTarget, Working, Dismissing, DrivingAway }
+    public enum UnitState { EnRouteScene, Chasing, Arrived, Working, Dismissing, DrivingAway }
 
     public class DispatchedUnit
     {
@@ -33,34 +33,26 @@ namespace BlueLineLSPDFR
         public Ped CrewPed;
         public List<Ped> ExtraCrew = new List<Ped>();
         public Entity TargetEntity;
-        public Entity EscortTarget;
+        public Vector3 SceneCoord;
         public Blip UnitBlip;
-        public Vector3 StagePos;
-        public int SlotIndex;
         public int SpawnTime;
         public int ArrivedTime;
         public int WorkDoneAtMs;
         public int DismissTime;
-        public int RemountTime;
-        public int LastOrderMs;
-        public int StuckSinceMs;
-        public bool JobFinished;
-        public bool StoppedForPlayer;
+        public bool TaskAssigned;
     }
 
     public static class PartnerAndBackup
     {
         private const ulong HASH_TASK_VEHICLE_CHASE = 0x3C08A8E30363B353;
         private const ulong HASH_SET_CHASE_DIST = 0x639B642FACBE4EDD;
-        private const ulong HASH_TASK_VEHICLE_FOLLOW = 0xFC545A9F0626E3B6;
         private const ulong HASH_SET_MUTED_SIRENS = 0xD8050E0EB60CF274;
         private const ulong HASH_TASK_HELI_CHASE = 0xAC83B1DB38D0ADA0;
         private const ulong HASH_SET_SEARCHLIGHT = 0x14E85C5EE7A4D542;
-        private const ulong HASH_TEMP_ACTION = 0xC429DCEEB339E129;
 
-        private const int DRIVE_STYLE_SAFE = 786603;
-        // Official SHVDN AvoidTraffic: swerves around cars/objects, ignores red lights, NO StopForVehicles!
-        private const int DRIVE_STYLE_CODE3 = 786468;
+        // Emergency Code 3 driving: runs red lights, overtakes traffic, aggressive speed
+        private const int DRIVE_STYLE_CODE3 = 524860;
+        private const int DRIVE_STYLE_NORMAL = 786603;
 
         public static Ped PartnerPed = null;
         public static Blip PartnerBlip = null;
@@ -122,16 +114,18 @@ namespace BlueLineLSPDFR
             PartnerWaiting = false;
             Vector3 windowPos = TrafficStopAndALPR.TargetVehicle.Position + TrafficStopAndALPR.TargetVehicle.RightVector * 1.9f;
             if (PartnerPed.IsInVehicle()) PartnerPed.Task.LeaveVehicle(LeaveVehicleFlags.LeaveDoorOpen);
-            Function.Call(Hash.TASK_GO_TO_COORD_ANY_MEANS, PartnerPed.Handle, windowPos.X, windowPos.Y, windowPos.Z, 2.0f, 0, false, DRIVE_STYLE_SAFE, 0f);
+            Function.Call(Hash.TASK_GO_TO_COORD_ANY_MEANS, PartnerPed.Handle, windowPos.X, windowPos.Y, windowPos.Z, 2.0f, 0, false, DRIVE_STYLE_NORMAL, 0f);
             TrafficStopAndALPR.AskForIDAndExplain();
+            PoliceData.Notify("~b~[Partner]~w~ \"I've got the passenger side.\"");
         }
 
         public static void PartnerSearchSuspect(Ped target)
         {
             if (PartnerPed == null || !PartnerPed.Exists() || target == null || !target.Exists()) return;
             if (PartnerPed.IsInVehicle()) PartnerPed.Task.LeaveVehicle(LeaveVehicleFlags.LeaveDoorOpen);
-            Function.Call(Hash.TASK_GO_TO_COORD_ANY_MEANS, PartnerPed.Handle, target.Position.X, target.Position.Y, target.Position.Z, 2.2f, 0, false, DRIVE_STYLE_SAFE, 0f);
+            Function.Call(Hash.TASK_GO_TO_COORD_ANY_MEANS, PartnerPed.Handle, target.Position.X, target.Position.Y, target.Position.Z, 2.2f, 0, false, DRIVE_STYLE_NORMAL, 0f);
             SuspectAndEvidence.SearchPed(target);
+            PoliceData.Notify("~b~[Partner]~w~ \"Checked pockets and logged contraband.\"");
         }
 
         public static void PartnerWriteReport()
@@ -162,15 +156,15 @@ namespace BlueLineLSPDFR
                 Outcome = ReportOutcome.Arrest,
                 Charges = charges,
                 TaggedEvidence = new List<EvidenceItem>(rec.FoundItems),
-                Narrative = string.Format("UNIT REPORT BY LSPD PARTNER: Assisted {0} with {1} ({2}).", PoliceData.OfficerName, rec.FullName, rec.DOB)
+                Narrative = string.Format("UNIT REPORT BY LSPD PARTNER: Assisted {0} at {1}. Subject {2} ({3}).",
+                    PoliceData.OfficerName, PoliceData.GetStreetName(Game.Player.Character.Position), rec.FullName, rec.DOB)
             });
-            PoliceData.Notify("~g~[Partner]~w~ Report filed in Vulcan MDT.");
+            PoliceData.Notify("~g~[Partner]~w~ \"Report filed in Vulcan MDT for " + rec.FullName + ".\"");
         }
 
         public static void RedirectBackupToPursuit(Ped fleeingSuspect)
         {
             if (fleeingSuspect == null || !fleeingSuspect.Exists()) return;
-            int chaseSlot = 0;
             foreach (DispatchedUnit u in ActiveUnits)
             {
                 if (u.State == UnitState.Dismissing || u.State == UnitState.DrivingAway) continue;
@@ -183,40 +177,23 @@ namespace BlueLineLSPDFR
                     Function.Call((Hash)HASH_TASK_HELI_CHASE, u.CrewPed.Handle, fleeingSuspect.Handle, -24f, -18f, 32f);
                     continue;
                 }
+
                 if (!IsGroundPolice(u.Role)) continue;
 
                 u.TargetEntity = fleeingSuspect;
-                u.SlotIndex = chaseSlot++;
-                u.StoppedForPlayer = false;
+                u.State = UnitState.Chasing;
                 Function.Call(Hash.SET_VEHICLE_HANDBRAKE, u.Veh.Handle, false);
                 Function.Call((Hash)HASH_SET_MUTED_SIRENS, u.Veh.Handle, false);
                 u.Veh.IsSirenActive = true;
 
                 if (!u.CrewPed.IsInVehicle(u.Veh))
                 {
-                    u.State = UnitState.Remounting;
-                    u.RemountTime = Game.GameTime;
-                    OrderCrewIntoVehicle(u);
+                    Function.Call(Hash.TASK_ENTER_VEHICLE, u.CrewPed.Handle, u.Veh.Handle, 6000, -1, 2.5f, 1, 0);
                 }
                 else
                 {
-                    u.State = UnitState.Chasing;
                     IssueChaseTask(u, fleeingSuspect);
                 }
-            }
-        }
-
-        private static void OrderCrewIntoVehicle(DispatchedUnit u)
-        {
-            if (u.CrewPed != null && u.CrewPed.Exists() && !u.CrewPed.IsInVehicle(u.Veh))
-                Function.Call(Hash.TASK_ENTER_VEHICLE, u.CrewPed.Handle, u.Veh.Handle, 7000, -1, 2.5f, 1, 0);
-
-            VehicleSeat[] seats = { VehicleSeat.Passenger, VehicleSeat.LeftRear, VehicleSeat.RightRear };
-            for (int e = 0; e < u.ExtraCrew.Count && e < seats.Length; e++)
-            {
-                Ped ex = u.ExtraCrew[e];
-                if (ex != null && ex.Exists() && !ex.IsInVehicle(u.Veh))
-                    Function.Call(Hash.TASK_ENTER_VEHICLE, ex.Handle, u.Veh.Handle, 7000, (int)seats[e], 2.5f, 1, 0);
             }
         }
 
@@ -226,103 +203,10 @@ namespace BlueLineLSPDFR
             Entity chaseEnt = (suspect.IsInVehicle() && suspect.CurrentVehicle != null && suspect.CurrentVehicle.Exists())
                 ? (Entity)suspect.CurrentVehicle
                 : (Entity)suspect;
-            Function.Call(Hash.SET_DRIVER_ABILITY, u.CrewPed.Handle, 1.0f);
-            Function.Call(Hash.SET_DRIVER_AGGRESSIVENESS, u.CrewPed.Handle, 0.9f);
             Function.Call((Hash)HASH_TASK_VEHICLE_CHASE, u.CrewPed.Handle, chaseEnt.Handle);
-            Function.Call((Hash)HASH_SET_CHASE_DIST, u.CrewPed.Handle, 14f + (u.SlotIndex * 12f));
-            Function.Call(Hash.SET_DRIVE_TASK_CRUISE_SPEED, u.CrewPed.Handle, 40f);
+            Function.Call(Hash.SET_DRIVE_TASK_CRUISE_SPEED, u.CrewPed.Handle, 45f);
+            Function.Call(Hash.SET_DRIVER_AGGRESSIVENESS, u.CrewPed.Handle, 1.0f);
             Function.Call(Hash.SET_PED_KEEP_TASK, u.CrewPed.Handle, true);
-            u.LastOrderMs = Game.GameTime;
-            u.StuckSinceMs = 0;
-        }
-
-        private static Vehicle GetConvoyLeader(DispatchedUnit self, Vehicle playerVeh)
-        {
-            Vehicle prev = playerVeh;
-            foreach (DispatchedUnit u in ActiveUnits)
-            {
-                if (u == self) return prev;
-                if (IsGroundPolice(u.Role) && u.State != UnitState.Dismissing && u.State != UnitState.DrivingAway
-                    && u.Veh != null && u.Veh.Exists())
-                {
-                    prev = u.Veh;
-                }
-            }
-            return prev;
-        }
-
-        private static void IssueFollowTaskOnce(DispatchedUnit u, Vehicle leader)
-        {
-            if (leader == null || !leader.Exists() || u.CrewPed == null || !u.CrewPed.Exists() || u.Veh == null || !u.Veh.Exists()) return;
-            u.EscortTarget = leader;
-            u.StoppedForPlayer = false;
-            u.LastOrderMs = Game.GameTime;
-            u.StuckSinceMs = 0;
-
-            Function.Call(Hash.SET_VEHICLE_HANDBRAKE, u.Veh.Handle, false);
-            Function.Call(Hash.SET_DRIVER_ABILITY, u.CrewPed.Handle, 1.0f);
-            Function.Call(Hash.SET_DRIVER_AGGRESSIVENESS, u.CrewPed.Handle, 0.85f);
-            // TASK_VEHICLE_FOLLOW called ONCE — smoothly tracks target with AvoidTraffic (786468), NO GPS reset spam!
-            Function.Call((Hash)HASH_TASK_VEHICLE_FOLLOW, u.CrewPed.Handle, u.Veh.Handle, leader.Handle,
-                42f, DRIVE_STYLE_CODE3, 14);
-            Function.Call(Hash.SET_PED_KEEP_TASK, u.CrewPed.Handle, true);
-        }
-
-        private static bool IsSpotClear(Vector3 candidate, Vector3 playerPos)
-        {
-            if (candidate.DistanceTo(playerPos) < 18f) return false;
-            foreach (DispatchedUnit u in ActiveUnits)
-            {
-                if (u.Veh != null && u.Veh.Exists() && u.Veh.Position.DistanceTo(candidate) < 14f)
-                    return false;
-            }
-            return true;
-        }
-
-        private static Vector3 FindSpacedRoadSpawn(Vector3 refPos, Vector3 refFwd, int slotIndex, out float heading, out Vector3 nodeRight)
-        {
-            OutputArgument sPos = new OutputArgument();
-            OutputArgument sHdg = new OutputArgument();
-            Vector3 baseNode = refPos - refFwd * 42f;
-            heading = Game.Player.Character.Heading;
-            Vector3 nodeFwd = refFwd;
-
-            if (Function.Call<bool>(Hash.GET_CLOSEST_VEHICLE_NODE_WITH_HEADING,
-                baseNode.X, baseNode.Y, baseNode.Z, sPos, sHdg, 1, 3.0f, 0))
-            {
-                baseNode = sPos.GetResult<Vector3>();
-                heading = sHdg.GetResult<float>();
-                double rad = heading * (Math.PI / 180.0);
-                nodeFwd = new Vector3(-(float)Math.Sin(rad), (float)Math.Cos(rad), 0f);
-                if (Vector3.Dot(refFwd, nodeFwd) < 0f)
-                {
-                    heading = (heading + 180f) % 360f;
-                    rad = heading * (Math.PI / 180.0);
-                    nodeFwd = new Vector3(-(float)Math.Sin(rad), (float)Math.Cos(rad), 0f);
-                }
-            }
-
-            double hRad = heading * (Math.PI / 180.0);
-            nodeRight = new Vector3((float)Math.Cos(hRad), (float)Math.Sin(hRad), 0f);
-
-            for (int attempt = 0; attempt < 8; attempt++)
-            {
-                float backDist = (slotIndex + attempt) * 18.0f;
-                Vector3 candidate = baseNode - nodeFwd * backDist + nodeRight * 1.6f;
-
-                OutputArgument gz = new OutputArgument();
-                if (Function.Call<bool>(Hash.GET_GROUND_Z_FOR_3D_COORD, candidate.X, candidate.Y, baseNode.Z + 4.0f, gz, false))
-                {
-                    float z = gz.GetResult<float>();
-                    if (z > 0.5f && Math.Abs(z - baseNode.Z) < 6.0f) candidate.Z = z + 0.4f;
-                    else candidate.Z = baseNode.Z + 0.4f;
-                }
-                else candidate.Z = baseNode.Z + 0.4f;
-
-                if (IsSpotClear(candidate, refPos)) return candidate;
-            }
-
-            return baseNode - nodeFwd * (slotIndex * 22.0f + 18.0f);
         }
 
         public static void DispatchCode3AllUnits()
@@ -336,63 +220,74 @@ namespace BlueLineLSPDFR
         public static void DispatchService(ServiceRole role, int codeLevel = 3)
         {
             Ped player = Game.Player.Character;
+            Vector3 playerPos = player.Position;
+            bool pursuitActive = TrafficStopAndALPR.State == StopState.Pursuit
+                && TrafficStopAndALPR.TargetDriver != null && TrafficStopAndALPR.TargetDriver.Exists();
+            bool calloutActive = Callouts.ActiveType != CalloutType.None;
 
+            // Target destination: Priority 1 = Fleeing Suspect, Priority 2 = 911 Callout Scene, Priority 3 = Player
+            Vector3 scenePos = pursuitActive ? TrafficStopAndALPR.TargetDriver.Position : (calloutActive ? Callouts.CallLocation : playerPos);
+
+            // --- AIR SUPPORT ---
             if (role == ServiceRole.AirSupport)
             {
                 foreach (DispatchedUnit ex in ActiveUnits)
                 {
                     if (ex.Role == ServiceRole.AirSupport && ex.State != UnitState.Dismissing && ex.State != UnitState.DrivingAway)
                     {
-                        PoliceData.Notify("~y~Air Support (Air-1) is already airborne.");
+                        PoliceData.Notify("~y~Air Support (Air-1) is already on scene.");
                         return;
                     }
                 }
-                Vector3 heliPos = player.Position + player.ForwardVector * 55f - player.RightVector * 25f + Vector3.WorldUp * 36f;
-                Vehicle heli = AppearanceAndFleet.SpawnVehicleByName("polmav", heliPos, (player.Heading + 180f) % 360f);
+                Vector3 heliSpawn = scenePos + player.ForwardVector * 70f - player.RightVector * 30f + Vector3.WorldUp * 40f;
+                Vehicle heli = AppearanceAndFleet.SpawnVehicleByName("polmav", heliSpawn, player.Heading);
                 if (heli == null || !heli.Exists()) return;
 
                 heli.IsPersistent = true;
-                heli.IsVisible = true;
                 Function.Call(Hash.SET_ENTITY_AS_MISSION_ENTITY, heli.Handle, true, true);
-                Function.Call(Hash.SET_VEHICLE_LIVERY, heli.Handle, 0);
-                Function.Call(Hash.SET_VEHICLE_ENGINE_ON, heli.Handle, true, true, false);
                 Function.Call(Hash.SET_HELI_BLADES_FULL_SPEED, heli.Handle);
                 Function.Call((Hash)HASH_SET_SEARCHLIGHT, heli.Handle, true, true);
 
-                Ped pilot = AppearanceAndFleet.SpawnOfficerByModel(PedHash.Cop01SMY, heliPos + Vector3.WorldUp * 2f, player.Heading);
+                Ped pilot = AppearanceAndFleet.SpawnOfficerByModel(PedHash.Cop01SMY, heliSpawn + Vector3.WorldUp * 2f, player.Heading);
                 if (pilot == null || !pilot.Exists()) { heli.Delete(); return; }
                 pilot.IsPersistent = true;
                 pilot.SetIntoVehicle(heli, VehicleSeat.Driver);
 
-                Entity heliTarget = (TrafficStopAndALPR.State == StopState.Pursuit && TrafficStopAndALPR.TargetDriver != null && TrafficStopAndALPR.TargetDriver.Exists())
-                    ? (Entity)TrafficStopAndALPR.TargetDriver : (Entity)player;
+                Entity heliTarget = pursuitActive ? (Entity)TrafficStopAndALPR.TargetDriver : (Entity)player;
                 Function.Call((Hash)HASH_TASK_HELI_CHASE, pilot.Handle, heliTarget.Handle, -24f, -18f, 32f);
 
                 Blip hb = heli.AddBlip();
-                hb.Sprite = BlipSprite.Helicopter; hb.Color = BlipColor.Blue; hb.Scale = 0.85f; hb.Name = "Air Support (Air-1)";
+                hb.Sprite = BlipSprite.Helicopter;
+                hb.Color = BlipColor.Blue;
+                hb.Scale = 0.85f;
+                hb.Name = "Air Support (Air-1)";
 
                 ActiveUnits.Add(new DispatchedUnit
                 {
-                    Role = ServiceRole.AirSupport, State = UnitState.Chasing, Veh = heli, CrewPed = pilot,
-                    TargetEntity = heliTarget, UnitBlip = hb, SpawnTime = Game.GameTime, LastOrderMs = Game.GameTime
+                    Role = ServiceRole.AirSupport,
+                    State = UnitState.Chasing,
+                    Veh = heli,
+                    CrewPed = pilot,
+                    TargetEntity = heliTarget,
+                    SceneCoord = scenePos,
+                    UnitBlip = hb,
+                    SpawnTime = Game.GameTime,
+                    TaskAssigned = true
                 });
+
                 SuspectAndEvidence.PlayRadioAnim();
                 PoliceData.PlayRadioBeep();
-                PoliceData.Notify("~b~[AIR-1]~w~ Helicopter inbound w/ searchlight!");
+                PoliceData.Notify("~b~[AIR-1]~w~ Helicopter en route with searchlight!");
                 return;
             }
 
-            Vehicle cruiser = DutyAndTrunk.GetPlayerPatrolVehicle();
-            Vector3 refPos = (cruiser != null && cruiser.Exists()) ? cruiser.Position : player.Position;
-            Vector3 refFwd = (cruiser != null && cruiser.Exists()) ? cruiser.ForwardVector : player.ForwardVector;
-
-            int slotIndex = 0;
-            foreach (DispatchedUnit ex in ActiveUnits)
-                if (ex.Role != ServiceRole.AirSupport && ex.State != UnitState.Dismissing && ex.State != UnitState.DrivingAway)
-                    slotIndex++;
-
-            float spawnHeading; Vector3 spawnRight;
-            Vector3 spawnPos = FindSpacedRoadSpawn(refPos, refFwd, slotIndex, out spawnHeading, out spawnRight);
+            // Find a valid road point 120-180m away from the target scene
+            Vector3 randomOffset = new Vector3(PoliceData.Rng.Next(-140, 140), PoliceData.Rng.Next(-140, 140), 0f);
+            if (randomOffset.Length() < 90f) randomOffset = player.ForwardVector * 130f;
+            Vector3 spawnProbe = scenePos + randomOffset;
+            Vector3 spawnPos = World.GetNextPositionOnStreet(spawnProbe);
+            if (spawnPos == Vector3.Zero || spawnPos.DistanceTo(scenePos) < 40f)
+                spawnPos = playerPos + player.ForwardVector * 110f;
 
             string vehName = "polnscout";
             PedHash pedHash = PedHash.Cop01SMY;
@@ -402,19 +297,44 @@ namespace BlueLineLSPDFR
             BlipColor bColor = BlipColor.Blue;
             string name = "LSPD Patrol";
 
-            if (role == ServiceRole.LocalPatrol) { vehName = AppearanceAndFleet.GetRandomLspdCar(); pedHash = PedHash.Cop01SMY; rifle = WeaponHash.CarbineRifle; extraOfficers = 1; bColor = BlipColor.Blue; name = "LSPD Patrol (2-Man)"; }
-            else if (role == ServiceRole.SheriffBackup) { vehName = AppearanceAndFleet.GetRandomBcsoCar(); pedHash = PedHash.Sheriff01SMY; rifle = WeaponHash.PumpShotgun; extraOfficers = 1; bColor = BlipColor.Green; name = "BCSO Sheriff (2-Man)"; }
-            else if (role == ServiceRole.StatePatrol) { vehName = AppearanceAndFleet.GetRandomAiPatrolCar("polnscout3"); pedHash = PedHash.Hwaycop01SMY; rifle = WeaponHash.CarbineRifle; bColor = BlipColor.Yellow; name = "SAHP Trooper"; }
-            else if (role == ServiceRole.SwatTeam) { vehName = "fbi2"; pedHash = PedHash.Swat01SMY; rifle = WeaponHash.CarbineRifle; extraOfficers = 3; bColor = BlipColor.Red; name = "SWAT / NOOSE (4-Man)"; }
-            else if (role == ServiceRole.K9Unit) { vehName = AppearanceAndFleet.GetRandomAiPatrolCar("polnscout"); pedHash = PedHash.Cop01SMY; rifle = WeaponHash.CarbineRifle; addK9 = true; bColor = BlipColor.Blue; name = "LSPD K9 Unit"; }
+            if (role == ServiceRole.LocalPatrol)
+            {
+                vehName = AppearanceAndFleet.GetRandomLspdCar();
+                pedHash = PedHash.Cop01SMY; rifle = WeaponHash.CarbineRifle;
+                extraOfficers = 1; bColor = BlipColor.Blue; name = "LSPD Patrol (2-Man)";
+            }
+            else if (role == ServiceRole.SheriffBackup)
+            {
+                vehName = AppearanceAndFleet.GetRandomBcsoCar();
+                pedHash = PedHash.Sheriff01SMY; rifle = WeaponHash.PumpShotgun;
+                extraOfficers = 1; bColor = BlipColor.Green; name = "BCSO Sheriff (2-Man)";
+            }
+            else if (role == ServiceRole.StatePatrol)
+            {
+                vehName = AppearanceAndFleet.GetRandomAiPatrolCar("polnscout3");
+                pedHash = PedHash.Hwaycop01SMY; rifle = WeaponHash.CarbineRifle;
+                bColor = BlipColor.Yellow; name = "SAHP Trooper";
+            }
+            else if (role == ServiceRole.SwatTeam)
+            {
+                vehName = "fbi2"; pedHash = PedHash.Swat01SMY; rifle = WeaponHash.CarbineRifle;
+                extraOfficers = 3; bColor = BlipColor.Red; name = "SWAT / NOOSE (4-Man)";
+            }
+            else if (role == ServiceRole.K9Unit)
+            {
+                vehName = AppearanceAndFleet.GetRandomAiPatrolCar("polnscout");
+                pedHash = PedHash.Cop01SMY; rifle = WeaponHash.CarbineRifle;
+                addK9 = true; bColor = BlipColor.Blue; name = "LSPD K9 Unit";
+            }
             else if (role == ServiceRole.Transport) { vehName = "policet"; pedHash = PedHash.Cop01SMY; bColor = BlipColor.Blue; name = "Prisoner Transport"; }
             else if (role == ServiceRole.EMS) { vehName = "ambulance"; pedHash = PedHash.Paramedic01SMM; bColor = BlipColor.Green; name = "EMS Medic"; }
             else if (role == ServiceRole.FireDept) { vehName = "firetruk"; pedHash = PedHash.Fireman01SMY; bColor = BlipColor.Red; name = "Fire Engine"; }
             else if (role == ServiceRole.Coroner) { vehName = "speedo"; pedHash = PedHash.Doctor01SMM; bColor = BlipColor.White; name = "Coroner / ME"; }
             else if (role == ServiceRole.TowTruck) { vehName = "flatbed"; pedHash = PedHash.Trucker01SMM; bColor = BlipColor.Yellow; name = "Flatbed Tow"; }
 
-            Vehicle veh = AppearanceAndFleet.SpawnVehicleByName(vehName, spawnPos, spawnHeading);
+            Vehicle veh = AppearanceAndFleet.SpawnVehicleByName(vehName, spawnPos, player.Heading);
             if (veh == null || !veh.Exists()) return;
+
             veh.IsPersistent = true;
             Function.Call(Hash.SET_ENTITY_AS_MISSION_ENTITY, veh.Handle, true, true);
             Function.Call(Hash.SET_VEHICLE_ENGINE_ON, veh.Handle, true, true, false);
@@ -425,8 +345,8 @@ namespace BlueLineLSPDFR
             }
 
             Ped driver = IsGroundPolice(role) || role == ServiceRole.Transport
-                ? AppearanceAndFleet.SpawnOfficerByModel(pedHash, spawnPos + spawnRight * 2.0f, spawnHeading, rifle)
-                : World.CreatePed(new Model(pedHash), spawnPos + spawnRight * 2.0f, spawnHeading);
+                ? AppearanceAndFleet.SpawnOfficerByModel(pedHash, spawnPos + new Vector3(1f, 1f, 0f), player.Heading, rifle)
+                : World.CreatePed(new Model(pedHash), spawnPos + new Vector3(1f, 1f, 0f), player.Heading);
 
             if (driver == null || !driver.Exists()) { veh.Delete(); return; }
             driver.IsPersistent = true;
@@ -435,14 +355,19 @@ namespace BlueLineLSPDFR
 
             DispatchedUnit unit = new DispatchedUnit
             {
-                Role = role, State = UnitState.EnRoute, Veh = veh, CrewPed = driver,
-                SlotIndex = slotIndex, SpawnTime = Game.GameTime, LastOrderMs = Game.GameTime
+                Role = role,
+                State = UnitState.EnRouteScene,
+                Veh = veh,
+                CrewPed = driver,
+                SceneCoord = scenePos,
+                SpawnTime = Game.GameTime,
+                TaskAssigned = false
             };
 
             VehicleSeat[] seats = { VehicleSeat.Passenger, VehicleSeat.LeftRear, VehicleSeat.RightRear };
             for (int e = 0; e < extraOfficers && e < seats.Length; e++)
             {
-                Ped extra = AppearanceAndFleet.SpawnOfficerByModel(pedHash, spawnPos + spawnRight * (2.5f + e), spawnHeading, rifle);
+                Ped extra = AppearanceAndFleet.SpawnOfficerByModel(pedHash, spawnPos + new Vector3(2f + e, 1f, 0f), player.Heading, rifle);
                 if (extra != null && extra.Exists())
                 {
                     extra.IsPersistent = true;
@@ -457,7 +382,7 @@ namespace BlueLineLSPDFR
                 Model dogModel = new Model(PedHash.Rottweiler); dogModel.Request(500);
                 if (dogModel.IsValid)
                 {
-                    Ped dog = World.CreatePed(dogModel, spawnPos + spawnRight * 3.0f, spawnHeading);
+                    Ped dog = World.CreatePed(dogModel, spawnPos + new Vector3(3f, 1f, 0f), player.Heading);
                     if (dog != null && dog.Exists())
                     {
                         dog.IsPersistent = true;
@@ -474,59 +399,51 @@ namespace BlueLineLSPDFR
 
             ActiveUnits.Add(unit);
 
-            if (IsGroundPolice(role) && TrafficStopAndALPR.State == StopState.Pursuit
-                && TrafficStopAndALPR.TargetDriver != null && TrafficStopAndALPR.TargetDriver.Exists())
+            // ASSIGN DIRECT DRIVING TASK ONCE (NO TAILGATING, NO RESET LOOPS!)
+            if (pursuitActive)
             {
                 unit.TargetEntity = TrafficStopAndALPR.TargetDriver;
                 unit.State = UnitState.Chasing;
                 IssueChaseTask(unit, TrafficStopAndALPR.TargetDriver);
-                PoliceData.Notify("~r~[PURSUIT]~w~ " + name + " chasing suspect!");
-            }
-            else if (IsGroundPolice(role) && player.IsInVehicle() && player.CurrentVehicle != null)
-            {
-                unit.State = UnitState.Escorting;
-                IssueFollowTaskOnce(unit, GetConvoyLeader(unit, player.CurrentVehicle));
-                PoliceData.Notify("~b~[DISPATCH]~w~ " + name + " following you Code " + codeLevel + "!");
+                PoliceData.Notify("~r~[PURSUIT]~w~ " + name + " engaging suspect!");
             }
             else
             {
-                Entity targetEnt = FindTargetForService(role);
-                unit.TargetEntity = targetEnt;
-                Vector3 driveTarget = (targetEnt != null && targetEnt.Exists() && !IsGroundPolice(role))
-                    ? targetEnt.Position
-                    : (Callouts.ActiveType != CalloutType.None && player.Position.DistanceTo(Callouts.CallLocation) > 55f
-                        ? Callouts.CallLocation
-                        : refPos - refFwd * (12f + slotIndex * 10f));
-                unit.StagePos = driveTarget;
+                unit.State = UnitState.EnRouteScene;
                 Function.Call(Hash.SET_DRIVER_ABILITY, driver.Handle, 1.0f);
+                Function.Call(Hash.SET_DRIVER_AGGRESSIVENESS, driver.Handle, 0.9f);
+                // Responds Code 3 directly to scene coordinates using aggressive road driving
                 Function.Call(Hash.TASK_VEHICLE_DRIVE_TO_COORD_LONGRANGE, driver.Handle, veh.Handle,
-                    driveTarget.X, driveTarget.Y, driveTarget.Z, 26f, codeLevel >= 2 ? DRIVE_STYLE_CODE3 : DRIVE_STYLE_SAFE, 10.0f);
-                PoliceData.Notify("~b~[DISPATCH]~w~ " + name + " en route.");
+                    scenePos.X, scenePos.Y, scenePos.Z, 38f, DRIVE_STYLE_CODE3, 14f);
+                Function.Call(Hash.SET_PED_KEEP_TASK, driver.Handle, true);
+                unit.TaskAssigned = true;
+
+                string destLabel = calloutActive ? Callouts.CallTitle : "Your Location";
+                PoliceData.Notify("~b~[DISPATCH]~w~ " + name + " en route Code 3 to " + destLabel + ".");
             }
 
             SuspectAndEvidence.PlayRadioAnim();
             PoliceData.PlayRadioBeep();
         }
 
-        private static Entity FindTargetForService(ServiceRole role)
+        private static Entity FindTargetForService(ServiceRole role, Vector3 centerPos)
         {
-            Ped player = Game.Player.Character;
             if (role == ServiceRole.TowTruck)
             {
                 if (TrafficStopAndALPR.TargetVehicle != null && TrafficStopAndALPR.TargetVehicle.Exists())
                     return TrafficStopAndALPR.TargetVehicle;
-                foreach (Vehicle v in World.GetNearbyVehicles(player.Position, 60f))
+                foreach (Vehicle v in World.GetNearbyVehicles(centerPos, 50f))
                     if (v != null && v.Exists() && v.ClassType != VehicleClass.Emergency && (v.Driver == null || !v.Driver.Exists() || v.Driver.IsDead))
                         return v;
             }
             else if (role == ServiceRole.Coroner || role == ServiceRole.EMS)
             {
-                Ped best = null; float bestDist = 75f;
-                foreach (Ped p in World.GetNearbyPeds(player.Position, 75f))
+                Ped best = null; float bestDist = 65f;
+                foreach (Ped p in World.GetNearbyPeds(centerPos, 65f))
                 {
-                    if (p != null && p.Exists() && p != player && p.IsDead)
+                    if (p != null && p.Exists() && p != Game.Player.Character && p.IsDead)
                     {
-                        float d = p.Position.DistanceTo(player.Position);
+                        float d = p.Position.DistanceTo(centerPos);
                         if (d < bestDist) { bestDist = d; best = p; }
                     }
                 }
@@ -534,12 +451,12 @@ namespace BlueLineLSPDFR
             }
             else if (role == ServiceRole.Transport)
             {
-                foreach (Ped p in World.GetNearbyPeds(player.Position, 45f))
+                foreach (Ped p in World.GetNearbyPeds(centerPos, 45f))
                     if (p != null && p.Exists() && SuspectAndEvidence.IsCuffed(p)) return p;
             }
             else if (role == ServiceRole.FireDept)
             {
-                foreach (Vehicle v in World.GetNearbyVehicles(player.Position, 65f))
+                foreach (Vehicle v in World.GetNearbyVehicles(centerPos, 60f))
                     if (v != null && v.Exists() && v.IsOnFire) return v;
             }
             return null;
@@ -563,19 +480,18 @@ namespace BlueLineLSPDFR
         {
             int now = Game.GameTime;
             Ped me = Game.Player.Character;
-            bool meInVeh = me.IsInVehicle() && me.CurrentVehicle != null && me.CurrentVehicle.Exists();
             bool pursuitActive = TrafficStopAndALPR.State == StopState.Pursuit
                 && TrafficStopAndALPR.TargetDriver != null && TrafficStopAndALPR.TargetDriver.Exists()
                 && !TrafficStopAndALPR.TargetDriver.IsDead && !SuspectAndEvidence.IsCuffed(TrafficStopAndALPR.TargetDriver);
 
-            // Partner follow loop
+            // Partner follow logic
             if (PartnerPed != null && PartnerPed.Exists())
             {
                 if (PartnerPed.IsDead) { PoliceData.Notify("~r~LSPD Partner is down!"); DismissPartner(); }
                 else if (now - _lastPartnerTick > 650 && !PartnerWaiting)
                 {
                     _lastPartnerTick = now;
-                    if (meInVeh)
+                    if (me.IsInVehicle() && me.CurrentVehicle != null && me.CurrentVehicle.Exists())
                     {
                         if (!PartnerPed.IsInVehicle(me.CurrentVehicle) && PartnerPed.Position.DistanceTo(me.CurrentVehicle.Position) < 40f)
                             Function.Call(Hash.TASK_ENTER_VEHICLE, PartnerPed.Handle, me.CurrentVehicle.Handle, 8000, 0, 2.0f, 1, 0);
@@ -603,7 +519,7 @@ namespace BlueLineLSPDFR
                     CleanupUnit(u); ActiveUnits.RemoveAt(i); continue;
                 }
 
-                // --- AIR SUPPORT ---
+                // Air Support orbit
                 if (u.Role == ServiceRole.AirSupport)
                 {
                     if (u.State == UnitState.Dismissing || u.State == UnitState.DrivingAway)
@@ -615,9 +531,9 @@ namespace BlueLineLSPDFR
                         continue;
                     }
                     Entity desired = pursuitActive ? (Entity)TrafficStopAndALPR.TargetDriver : (Entity)me;
-                    if (u.TargetEntity != desired || now - u.LastOrderMs > 5000)
+                    if (u.TargetEntity != desired)
                     {
-                        u.TargetEntity = desired; u.LastOrderMs = now;
+                        u.TargetEntity = desired;
                         Function.Call(Hash.SET_HELI_BLADES_FULL_SPEED, u.Veh.Handle);
                         Function.Call((Hash)HASH_SET_SEARCHLIGHT, u.Veh.Handle, true, true);
                         Function.Call((Hash)HASH_TASK_HELI_CHASE, u.CrewPed.Handle, desired.Handle, -24f, -18f, 32f);
@@ -625,7 +541,7 @@ namespace BlueLineLSPDFR
                     continue;
                 }
 
-                // --- DISMISSING / DRIVING AWAY ---
+                // Dismiss / Drive away state
                 if (u.State == UnitState.Dismissing)
                 {
                     if (u.CrewPed.IsInVehicle(u.Veh) || now - u.DismissTime > 8000)
@@ -639,7 +555,7 @@ namespace BlueLineLSPDFR
                         u.State = UnitState.DrivingAway;
                         Function.Call(Hash.SET_VEHICLE_HANDBRAKE, u.Veh.Handle, false);
                         u.Veh.IsSirenActive = false;
-                        Function.Call(Hash.TASK_VEHICLE_DRIVE_WANDER, u.CrewPed.Handle, u.Veh.Handle, 18f, DRIVE_STYLE_SAFE);
+                        Function.Call(Hash.TASK_VEHICLE_DRIVE_WANDER, u.CrewPed.Handle, u.Veh.Handle, 18f, DRIVE_STYLE_NORMAL);
                     }
                     continue;
                 }
@@ -652,77 +568,27 @@ namespace BlueLineLSPDFR
                     continue;
                 }
 
-                // --- AUTO-REMOUNT IF LEFT BEHIND OR PURSUIT STARTS ---
-                if (IsGroundPolice(u.Role) && u.State == UnitState.Working)
-                {
-                    float distToMe = u.Veh.Position.DistanceTo(me.Position);
-                    if (pursuitActive || (meInVeh && distToMe > 38f))
-                    {
-                        u.State = UnitState.Remounting;
-                        u.RemountTime = now;
-                        Function.Call(Hash.SET_VEHICLE_HANDBRAKE, u.Veh.Handle, false);
-                        Function.Call((Hash)HASH_SET_MUTED_SIRENS, u.Veh.Handle, false);
-                        u.Veh.IsSirenActive = true;
-                        OrderCrewIntoVehicle(u);
-                    }
-                    continue;
-                }
-
-                // --- REMOUNTING ---
-                if (u.State == UnitState.Remounting)
-                {
-                    if (u.CrewPed.IsInVehicle(u.Veh) || now - u.RemountTime > 6500)
-                    {
-                        if (!u.CrewPed.IsInVehicle(u.Veh)) u.CrewPed.SetIntoVehicle(u.Veh, VehicleSeat.Driver);
-                        VehicleSeat[] seats = { VehicleSeat.Passenger, VehicleSeat.LeftRear, VehicleSeat.RightRear };
-                        for (int e = 0; e < u.ExtraCrew.Count && e < seats.Length; e++)
-                            if (u.ExtraCrew[e] != null && u.ExtraCrew[e].Exists() && !u.ExtraCrew[e].IsInVehicle(u.Veh))
-                                u.ExtraCrew[e].SetIntoVehicle(u.Veh, seats[e]);
-
-                        if (pursuitActive)
-                        {
-                            u.TargetEntity = TrafficStopAndALPR.TargetDriver;
-                            u.State = UnitState.Chasing;
-                            IssueChaseTask(u, TrafficStopAndALPR.TargetDriver);
-                        }
-                        else
-                        {
-                            u.State = UnitState.Escorting;
-                            u.EscortTarget = null;
-                            if (meInVeh) IssueFollowTaskOnce(u, GetConvoyLeader(u, me.CurrentVehicle));
-                        }
-                    }
-                    continue;
-                }
-
-                // --- CHASING (PURSUIT) ---
+                // Pursuit state
                 if (u.State == UnitState.Chasing)
                 {
                     Ped target = u.TargetEntity as Ped;
                     if (!pursuitActive || target == null || !target.Exists() || target.IsDead || SuspectAndEvidence.IsCuffed(target))
                     {
-                        u.State = UnitState.Escorting;
-                        u.EscortTarget = null;
-                        if (meInVeh) IssueFollowTaskOnce(u, GetConvoyLeader(u, me.CurrentVehicle));
+                        // Pursuit concluded: dismount and secure area
+                        u.State = UnitState.Arrived;
+                        Function.Call(Hash.SET_VEHICLE_HANDBRAKE, u.Veh.Handle, true);
+                        u.Veh.IsSirenActive = false;
+                        u.CrewPed.Task.LeaveVehicle(LeaveVehicleFlags.LeaveDoorOpen);
                         continue;
-                    }
-                    if (!u.CrewPed.IsInVehicle(u.Veh))
-                    {
-                        if (u.CrewPed.Position.DistanceTo(target.Position) < 28f)
-                        {
-                            Function.Call(Hash.TASK_COMBAT_PED, u.CrewPed.Handle, target.Handle, 0, 16);
-                            foreach (Ped ex in u.ExtraCrew)
-                                if (ex != null && ex.Exists()) Function.Call(Hash.TASK_COMBAT_PED, ex.Handle, target.Handle, 0, 16);
-                        }
-                        else { u.State = UnitState.Remounting; u.RemountTime = now; OrderCrewIntoVehicle(u); }
                     }
                     continue;
                 }
 
-                // --- ESCORTING (USES TASK_VEHICLE_FOLLOW ONCE + AVOIDTRAFFIC 786468!) ---
-                if (u.State == UnitState.Escorting)
+                // EnRoute: Travelling directly to scene
+                if (u.State == UnitState.EnRouteScene)
                 {
-                    if (pursuitActive)
+                    // If pursuit breaks out while en route, instantly redirect to suspect!
+                    if (pursuitActive && IsGroundPolice(u.Role))
                     {
                         u.TargetEntity = TrafficStopAndALPR.TargetDriver;
                         u.State = UnitState.Chasing;
@@ -730,183 +596,64 @@ namespace BlueLineLSPDFR
                         continue;
                     }
 
-                    float dMe = u.Veh.Position.DistanceTo(me.Position);
-                    bool playerStopped = !meInVeh || (me.CurrentVehicle != null && me.CurrentVehicle.Speed < 2.5f);
+                    Vector3 targetPos = (Callouts.ActiveType != CalloutType.None) ? Callouts.CallLocation : me.Position;
+                    float distToTarget = u.Veh.Position.DistanceTo(targetPos);
 
-                    // Stop cleanly right behind player when player stops or steps out
-                    if (playerStopped && dMe < 30f)
+                    // ARRIVAL: Within 28m of the scene destination
+                    if (distToTarget < 28f)
                     {
-                        u.EscortTarget = null;
-                        u.StoppedForPlayer = true;
-                        u.StuckSinceMs = 0;
-                        Function.Call((Hash)HASH_TEMP_ACTION, u.CrewPed.Handle, u.Veh.Handle, 27, 2500);
-                        if (u.Veh.Speed < 1.8f)
-                        {
-                            Function.Call(Hash.SET_VEHICLE_FORWARD_SPEED, u.Veh.Handle, 0f);
-                            Function.Call(Hash.SET_VEHICLE_HANDBRAKE, u.Veh.Handle, true);
-                            if (!meInVeh)
-                            {
-                                u.State = UnitState.Exiting;
-                                u.ArrivedTime = now;
-                                Function.Call((Hash)HASH_SET_MUTED_SIRENS, u.Veh.Handle, true);
-                                Function.Call(Hash.CLEAR_PED_TASKS, u.CrewPed.Handle);
-                                u.CrewPed.Task.LeaveVehicle(LeaveVehicleFlags.LeaveDoorOpen);
-                                foreach (Ped ex in u.ExtraCrew)
-                                    if (ex != null && ex.Exists()) ex.Task.LeaveVehicle(LeaveVehicleFlags.LeaveDoorOpen);
-                            }
-                        }
-                        continue;
-                    }
-
-                    if (meInVeh && me.CurrentVehicle != null)
-                    {
-                        // Track stuck timer cleanly without interrupting normal driving!
-                        if (u.Veh.Speed < 1.0f && dMe > 50f)
-                        {
-                            if (u.StuckSinceMs == 0) u.StuckSinceMs = now;
-                        }
-                        else u.StuckSinceMs = 0;
-
-                        bool stuckLong = u.StuckSinceMs > 0 && (now - u.StuckSinceMs > 9000);
-                        if (dMe > 180f || stuckLong)
-                        {
-                            float hdg; Vector3 rt;
-                            Vector3 catchPos = FindSpacedRoadSpawn(me.Position, me.ForwardVector, u.SlotIndex, out hdg, out rt);
-                            u.Veh.Position = catchPos;
-                            u.Veh.Heading = hdg;
-                            Function.Call(Hash.SET_VEHICLE_ON_GROUND_PROPERLY, u.Veh.Handle);
-                            IssueFollowTaskOnce(u, GetConvoyLeader(u, me.CurrentVehicle));
-                            continue;
-                        }
-
-                        // Only call TASK_VEHICLE_FOLLOW ONCE when leader changes or player resumes driving!
-                        Vehicle leader = GetConvoyLeader(u, me.CurrentVehicle);
-                        if (u.StoppedForPlayer || u.EscortTarget != leader || u.EscortTarget == null || !u.EscortTarget.Exists())
-                        {
-                            if (!playerStopped || dMe >= 30f)
-                                IssueFollowTaskOnce(u, leader);
-                        }
-                    }
-                    else if (!playerStopped || dMe >= 30f)
-                    {
-                        if (u.EscortTarget != me)
-                        {
-                            u.EscortTarget = me;
-                            u.LastOrderMs = now;
-                            Function.Call(Hash.SET_VEHICLE_HANDBRAKE, u.Veh.Handle, false);
-                            Function.Call(Hash.SET_DRIVER_ABILITY, u.CrewPed.Handle, 1.0f);
-                            Function.Call((Hash)HASH_TASK_VEHICLE_FOLLOW, u.CrewPed.Handle, u.Veh.Handle, me.Handle,
-                                35f, DRIVE_STYLE_CODE3, 14);
-                        }
-                    }
-                    continue;
-                }
-
-                // --- EN ROUTE (SERVICES) ---
-                if (u.State == UnitState.EnRoute)
-                {
-                    if (IsGroundPolice(u.Role)) { u.State = UnitState.Escorting; continue; }
-
-                    Vector3 dest = (u.TargetEntity != null && u.TargetEntity.Exists()) ? u.TargetEntity.Position : u.StagePos;
-                    float dist = u.Veh.Position.DistanceTo(dest);
-                    if (dist < 14f)
-                    {
-                        u.State = UnitState.Exiting;
+                        u.State = UnitState.Arrived;
                         u.ArrivedTime = now;
                         Function.Call(Hash.SET_VEHICLE_FORWARD_SPEED, u.Veh.Handle, 0f);
                         Function.Call(Hash.SET_VEHICLE_HANDBRAKE, u.Veh.Handle, true);
                         Function.Call((Hash)HASH_SET_MUTED_SIRENS, u.Veh.Handle, true);
                         Function.Call(Hash.CLEAR_PED_TASKS, u.CrewPed.Handle);
                         u.CrewPed.Task.LeaveVehicle(LeaveVehicleFlags.LeaveDoorOpen);
-                    }
-                    else if (u.Veh.Speed < 1.0f && now - u.LastOrderMs > 8000)
-                    {
-                        u.LastOrderMs = now;
-                        Function.Call(Hash.SET_DRIVER_ABILITY, u.CrewPed.Handle, 1.0f);
-                        Function.Call(Hash.TASK_VEHICLE_DRIVE_TO_COORD_LONGRANGE, u.CrewPed.Handle, u.Veh.Handle,
-                            dest.X, dest.Y, dest.Z, 24f, DRIVE_STYLE_CODE3, 8.0f);
-                    }
-                    continue;
-                }
+                        foreach (Ped ex in u.ExtraCrew)
+                            if (ex != null && ex.Exists()) ex.Task.LeaveVehicle(LeaveVehicleFlags.LeaveDoorOpen);
 
-                // --- EXITING ---
-                if (u.State == UnitState.Exiting)
-                {
-                    if (!u.CrewPed.IsInVehicle(u.Veh))
-                    {
-                        u.State = UnitState.WalkingToTarget;
-                        u.LastOrderMs = now;
                         if (IsGroundPolice(u.Role))
                         {
-                            u.CrewPed.BlockPermanentEvents = false;
-                            Vector3 watchSpot = me.Position - me.ForwardVector * 3.0f + me.RightVector * 2.0f;
-                            Function.Call(Hash.TASK_GO_TO_COORD_ANY_MEANS, u.CrewPed.Handle, watchSpot.X, watchSpot.Y, watchSpot.Z, 1.5f, 0, false, DRIVE_STYLE_SAFE, 0f);
-                            for (int e = 0; e < u.ExtraCrew.Count; e++)
+                            PoliceData.Notify("~b~[Backup]~w~ Unit on scene!");
+                            // If suspects are at callout, engage them!
+                            if (Callouts.CallSuspects.Count > 0)
                             {
-                                Ped ex = u.ExtraCrew[e];
-                                if (ex == null || !ex.Exists()) continue;
-                                ex.BlockPermanentEvents = false;
-                                Vector3 ep = me.Position - me.ForwardVector * (3.5f + e) - me.RightVector * 2.0f;
-                                Function.Call(Hash.TASK_GO_TO_COORD_ANY_MEANS, ex.Handle, ep.X, ep.Y, ep.Z, 1.5f, 0, false, DRIVE_STYLE_SAFE, 0f);
+                                Ped susp = Callouts.CallSuspects[0];
+                                if (susp != null && susp.Exists() && !susp.IsDead)
+                                {
+                                    Function.Call(Hash.TASK_COMBAT_PED, u.CrewPed.Handle, susp.Handle, 0, 16);
+                                    foreach (Ped ex in u.ExtraCrew)
+                                        if (ex != null && ex.Exists()) Function.Call(Hash.TASK_COMBAT_PED, ex.Handle, susp.Handle, 0, 16);
+                                }
                             }
-                            PoliceData.Notify("~b~[Backup]~w~ Unit on scene assisting.");
-                            u.State = UnitState.Working;
                         }
-                        else if (u.TargetEntity != null && u.TargetEntity.Exists())
-                        {
-                            Vector3 tp = u.TargetEntity.Position;
-                            Function.Call(Hash.TASK_GO_TO_COORD_ANY_MEANS, u.CrewPed.Handle, tp.X, tp.Y, tp.Z, 1.8f, 0, false, DRIVE_STYLE_SAFE, 0f);
-                        }
-                        else
-                        {
-                            PoliceData.Notify("~y~[" + u.Role + "]~w~ Arrived — no target found.");
-                            StartUnitDriveAway(u);
-                        }
-                    }
-                    else if (now - u.ArrivedTime > 4000)
-                    {
-                        u.CrewPed.Task.LeaveVehicle(LeaveVehicleFlags.LeaveDoorOpen);
-                        u.ArrivedTime = now;
                     }
                     continue;
                 }
 
-                // --- WALKING TO TARGET ---
-                if (u.State == UnitState.WalkingToTarget)
+                // Arrived state -> Services perform job
+                if (u.State == UnitState.Arrived && !IsGroundPolice(u.Role))
                 {
-                    if (u.TargetEntity == null || !u.TargetEntity.Exists()) { StartUnitDriveAway(u); continue; }
-                    float walkDist = u.CrewPed.Position.DistanceTo(u.TargetEntity.Position);
-                    if (walkDist <= 3.6f || now - u.LastOrderMs > 9000)
+                    Entity target = FindTargetForService(u.Role, u.Veh.Position);
+                    if (target != null && target.Exists())
                     {
+                        u.TargetEntity = target;
                         u.State = UnitState.Working;
                         u.WorkDoneAtMs = now + 4000;
-                        Function.Call(Hash.TASK_TURN_PED_TO_FACE_ENTITY, u.CrewPed.Handle, u.TargetEntity.Handle, 600);
-
-                        if (u.Role == ServiceRole.EMS || u.Role == ServiceRole.Coroner)
-                        {
-                            if (LoadAnimDict("amb@medic@standing@kneel@base", 300))
-                                Function.Call(Hash.TASK_PLAY_ANIM, u.CrewPed.Handle, "amb@medic@standing@kneel@base", "base",
-                                    8.0f, -8.0f, 4000, 1, 0f, false, false, false);
-                            PoliceData.Notify(u.Role == ServiceRole.EMS ? "~g~[EMS]~w~ Treating patient..." : "~w~[Coroner]~w~ Examining body...");
-                        }
-                        else if (u.Role == ServiceRole.TowTruck)
-                        {
-                            if (LoadAnimDict("mini@repair", 300))
-                                Function.Call(Hash.TASK_PLAY_ANIM, u.CrewPed.Handle, "mini@repair", "fixing_a_ped",
-                                    8.0f, -8.0f, 3500, 48, 0f, false, false, false);
-                            PoliceData.Notify("~y~[Tow]~w~ Hooking vehicle...");
-                        }
+                        Function.Call(Hash.TASK_GO_TO_COORD_ANY_MEANS, u.CrewPed.Handle, target.Position.X, target.Position.Y, target.Position.Z, 1.8f, 0, false, DRIVE_STYLE_NORMAL, 0f);
+                    }
+                    else if (now - u.ArrivedTime > 6000)
+                    {
+                        StartUnitDriveAway(u);
                     }
                     continue;
                 }
 
-                // --- WORKING (NON-POLICE SERVICES) ---
+                // Working state: Services finish and leave
                 if (u.State == UnitState.Working && !IsGroundPolice(u.Role))
                 {
-                    if (!u.JobFinished && now >= u.WorkDoneAtMs)
+                    if (now >= u.WorkDoneAtMs)
                     {
-                        u.JobFinished = true;
-                        Function.Call(Hash.CLEAR_PED_TASKS, u.CrewPed.Handle);
                         ExecuteServiceJobComplete(u);
                         StartUnitDriveAway(u);
                     }
@@ -981,7 +728,17 @@ namespace BlueLineLSPDFR
                 }
                 return;
             }
-            OrderCrewIntoVehicle(u);
+
+            if (u.CrewPed != null && u.CrewPed.Exists() && u.Veh != null && u.Veh.Exists())
+            {
+                if (!u.CrewPed.IsInVehicle(u.Veh))
+                    Function.Call(Hash.TASK_ENTER_VEHICLE, u.CrewPed.Handle, u.Veh.Handle, 7500, -1, 1.8f, 1, 0);
+            }
+            foreach (Ped ex in u.ExtraCrew)
+            {
+                if (ex != null && ex.Exists() && u.Veh != null && u.Veh.Exists() && !ex.IsInVehicle(u.Veh))
+                    Function.Call(Hash.TASK_ENTER_VEHICLE, ex.Handle, u.Veh.Handle, 7500, 0, 1.8f, 1, 0);
+            }
         }
 
         public static void DismissAllBackup()
@@ -1023,7 +780,7 @@ namespace BlueLineLSPDFR
             code3All.Activated += (s, e) => DispatchCode3AllUnits();
             menu.Add(code3All);
 
-            NativeItem lspdItem = new NativeItem("LSPD Patrol (2 Officers)", "Follows smoothly & overtakes!");
+            NativeItem lspdItem = new NativeItem("LSPD Patrol (2 Officers)", "Responds Code 3 directly to scene!");
             lspdItem.Activated += (s, e) => DispatchService(ServiceRole.LocalPatrol, 3);
             menu.Add(lspdItem);
 
@@ -1031,7 +788,7 @@ namespace BlueLineLSPDFR
             sheriffItem.Activated += (s, e) => DispatchService(ServiceRole.SheriffBackup, 3);
             menu.Add(sheriffItem);
 
-            NativeItem stateItem = new NativeItem("SAHP State Trooper", "Fast escort & pursuit unit.");
+            NativeItem stateItem = new NativeItem("SAHP State Trooper", "High-speed highway interceptor.");
             stateItem.Activated += (s, e) => DispatchService(ServiceRole.StatePatrol, 3);
             menu.Add(stateItem);
 
