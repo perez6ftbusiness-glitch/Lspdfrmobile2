@@ -177,7 +177,7 @@ namespace BlueLineLSPDFR
             bool inCruiser = PoliceData.OnDuty && player.IsInVehicle() && player.CurrentVehicle != null
                 && player.CurrentVehicle.ClassType == VehicleClass.Emergency;
 
-            // IN-VEHICLE ONLY: Hold Lights (Context OR Headlight) for 0.35s = Pull Over / Clear Traffic Stop
+            // IN-VEHICLE ONLY: Hold Lights (Context OR Headlight) for 0.35s = Brief siren chirp + Pull Over / Clear Stop
             if (inCruiser && !IsAnyMenuOpen())
             {
                 bool holdingStopKey = PoliceData.IsControlPressed(Control.Context)
@@ -189,7 +189,6 @@ namespace BlueLineLSPDFR
                     {
                         _ctxHoldFired = true;
                         _lastInputMs = Game.GameTime;
-                        player.CurrentVehicle.IsSirenActive = true;
                         TrafficStopAndALPR.TryToggleTrafficStop();
                     }
                 }
