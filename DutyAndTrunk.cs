@@ -11,8 +11,9 @@ namespace BlueLineLSPDFR
     public class StationLocation
     {
         public string Name;
-        public Vector3 Position;
-        public Vector3 GarageSpawn;
+        public Vector3 Position;     // Office / Duty desk
+        public Vector3 ArmorySpot;   // Armory weapons/vest zone
+        public Vector3 GarageSpawn;  // Motor pool / garage spawn
         public float GarageHeading;
         public Blip MapBlip;
     }
@@ -23,8 +24,33 @@ namespace BlueLineLSPDFR
         {
             new StationLocation
             {
+                Name = "Rockford Hills Police Station",
+                Position = new Vector3(-560.8f, -134.0f, 38.0f),
+                ArmorySpot = new Vector3(-557.2f, -130.5f, 38.0f),
+                GarageSpawn = new Vector3(-569.2f, -124.8f, 37.6f),
+                GarageHeading = 210f
+            },
+            new StationLocation
+            {
+                Name = "Vinewood Police Station",
+                Position = new Vector3(638.5f, 1.8f, 82.8f),
+                ArmorySpot = new Vector3(642.5f, 5.2f, 82.8f),
+                GarageSpawn = new Vector3(626.5f, 14.2f, 82.8f),
+                GarageHeading = 250f
+            },
+            new StationLocation
+            {
+                Name = "Vespucci Police Station",
+                Position = new Vector3(-1108.1f, -845.2f, 19.3f),
+                ArmorySpot = new Vector3(-1103.5f, -841.0f, 19.3f),
+                GarageSpawn = new Vector3(-1121.0f, -856.0f, 13.5f),
+                GarageHeading = 40f
+            },
+            new StationLocation
+            {
                 Name = "Paleto Bay Sheriff's Office",
                 Position = new Vector3(-448.1f, 6012.5f, 31.7f),
+                ArmorySpot = new Vector3(-444.2f, 6016.2f, 31.7f),
                 GarageSpawn = new Vector3(-455.8f, 6001.2f, 31.3f),
                 GarageHeading = 315f
             },
@@ -32,22 +58,9 @@ namespace BlueLineLSPDFR
             {
                 Name = "Sandy Shores Sheriff's Office",
                 Position = new Vector3(1853.2f, 3686.5f, 34.2f),
+                ArmorySpot = new Vector3(1857.2f, 3689.5f, 34.2f),
                 GarageSpawn = new Vector3(1862.5f, 3681.5f, 33.7f),
                 GarageHeading = 210f
-            },
-            new StationLocation
-            {
-                Name = "Mission Row Police Station",
-                Position = new Vector3(441.2f, -981.9f, 30.6f),
-                GarageSpawn = new Vector3(431.5f, -1018.8f, 28.8f),
-                GarageHeading = 90f
-            },
-            new StationLocation
-            {
-                Name = "Vespucci Police Station",
-                Position = new Vector3(-1108.1f, -845.2f, 19.3f),
-                GarageSpawn = new Vector3(-1121.0f, -856.0f, 13.5f),
-                GarageHeading = 40f
             }
         };
 
@@ -62,7 +75,7 @@ namespace BlueLineLSPDFR
                 s.MapBlip = World.CreateBlip(s.Position);
                 s.MapBlip.Sprite = BlipSprite.PoliceStation;
                 s.MapBlip.Color = BlipColor.Blue;
-                s.MapBlip.IsShortRange = true;
+                s.MapBlip.IsShortRange = false; // Always visible on map!
                 s.MapBlip.Name = s.Name;
             }
         }
@@ -108,6 +121,34 @@ namespace BlueLineLSPDFR
             }
         }
 
+        public static void FastTravelToStation(StationLocation st)
+        {
+            if (st == null) return;
+            Ped player = Game.Player.Character;
+            Vehicle pv = GetPlayerPatrolVehicle();
+
+            Function.Call(Hash.DO_SCREEN_FADE_OUT, 350);
+            Script.Wait(400);
+
+            if (pv != null && pv.Exists() && player.IsInVehicle(pv))
+            {
+                pv.Position = st.GarageSpawn;
+                pv.Heading = st.GarageHeading;
+            }
+            else
+            {
+                player.Position = st.Position + new Vector3(0f, 0f, 0.2f);
+                if (pv != null && pv.Exists())
+                {
+                    pv.Position = st.GarageSpawn;
+                    pv.Heading = st.GarageHeading;
+                }
+            }
+
+            Function.Call(Hash.DO_SCREEN_FADE_IN, 450);
+            PoliceData.Notify("~b~[HQ Transfer]~w~ Arrived at ~g~" + st.Name);
+        }
+
         public static void SpawnPatrolVehicle(string modelName, string label)
         {
             Ped player = Game.Player.Character;
@@ -115,7 +156,7 @@ namespace BlueLineLSPDFR
             m.Request(800);
             if (!m.IsValid || !m.IsInCdImage)
             {
-                m = new Model(VehicleHash.Sheriff2);
+                m = new Model(VehicleHash.Police3);
                 m.Request(800);
             }
 
@@ -130,51 +171,42 @@ namespace BlueLineLSPDFR
             }
 
             if (CurrentPatrolVehicle != null && CurrentPatrolVehicle.Exists() && CurrentPatrolVehicle.Position.DistanceTo(player.Position) < 40f)
-            {
                 CurrentPatrolVehicle.Delete();
-            }
 
             CurrentPatrolVehicle = World.CreateVehicle(m, spawnPos, heading);
             if (CurrentPatrolVehicle != null && CurrentPatrolVehicle.Exists())
             {
                 CurrentPatrolVehicle.IsPersistent = true;
+                AppearanceAndFleet.ApplyFleetStyleToVehicle(CurrentPatrolVehicle);
                 player.SetIntoVehicle(CurrentPatrolVehicle, VehicleSeat.Driver);
                 PoliceData.Notify("~g~Issued Cruiser:~w~ " + label);
             }
         }
 
-        public static void SetPlayerUniform(PedHash hash, string label)
+        public static void RepairAndWashCruiser()
         {
-            Model m = new Model(hash);
-            m.Request(800);
-            if (m.IsValid)
+            Vehicle pv = GetPlayerPatrolVehicle();
+            if (pv == null || !pv.Exists())
             {
-                Game.Player.ChangeModel(m);
-                Ped p = Game.Player.Character;
-                p.Armor = 100;
-                p.Weapons.Give(WeaponHash.StunGun, 1, false, true);
-                p.Weapons.Give(WeaponHash.CombatPistol, 180, true, true);
-                p.Weapons.Give(WeaponHash.Flashlight, 1, false, true);
-                Function.Call(Hash.SET_POLICE_IGNORE_PLAYER, Game.Player.Handle, true);
-                PoliceData.Notify("~b~Uniform Equipped:~w~ " + label);
+                PoliceData.Notify("~y~No patrol cruiser nearby to repair.");
+                return;
             }
+            pv.Repair();
+            pv.DirtLevel = 0f;
+            PoliceData.PlayRadioAck();
+            PoliceData.Notify("~g~[Motor Pool]~w~ Cruiser repaired & detailed!");
         }
 
         public static void UpdateMedicalTick(int deltaMs)
         {
             if (!PoliceData.OnDuty) return;
             Ped player = Game.Player.Character;
-            if (player.IsDead)
-            {
-                PoliceData.IsOfficerBleeding = false;
-                _tourniquetRemainingMs = 0;
-                return;
-            }
+            if (player.IsDead) { PoliceData.IsOfficerBleeding = false; _tourniquetRemainingMs = 0; return; }
 
             if (player.Health < PoliceData.LastOfficerHealth - 15 && _tourniquetRemainingMs <= 0)
             {
                 PoliceData.IsOfficerBleeding = true;
-                PoliceData.Notify("~r~[KINETIC]~w~ Officer wounded and bleeding! Apply CAT Tourniquet from Duty/Trunk Menu.");
+                PoliceData.Notify("~r~[KINETIC]~w~ Officer wounded! Apply CAT Tourniquet from Duty/Trunk Menu.");
             }
             PoliceData.LastOfficerHealth = player.Health;
 
@@ -206,9 +238,7 @@ namespace BlueLineLSPDFR
         {
             Ped p = Game.Player.Character;
             if (p.IsInVehicle() && p.CurrentVehicle != null && p.CurrentVehicle.Exists())
-            {
                 CurrentPatrolVehicle = p.CurrentVehicle;
-            }
             if (CurrentPatrolVehicle != null && CurrentPatrolVehicle.Exists()) return CurrentPatrolVehicle;
             Vehicle last = p.LastVehicle;
             if (last != null && last.Exists() && last.ClassType == VehicleClass.Emergency)
@@ -231,7 +261,7 @@ namespace BlueLineLSPDFR
         {
             PoliceData.IsOfficerBleeding = false;
             _tourniquetRemainingMs = 15000;
-            PoliceData.Notify("~g~[KINETIC]~w~ CAT Tourniquet applied! Bleeding stopped, vitals stabilizing.");
+            PoliceData.Notify("~g~[KINETIC]~w~ CAT Tourniquet applied! Bleeding stopped.");
         }
 
         public static StationLocation GetNearestStation(Vector3 pos)
@@ -241,46 +271,40 @@ namespace BlueLineLSPDFR
             foreach (StationLocation s in Stations)
             {
                 float d = pos.DistanceTo(s.Position);
-                if (d < bestDist)
-                {
-                    bestDist = d;
-                    best = s;
-                }
+                if (d < bestDist) { bestDist = d; best = s; }
             }
             return best;
         }
 
         public static NativeMenu BuildMenu(ObjectPool pool)
         {
-            NativeMenu menu = new NativeMenu("Duty & Trunk Arsenal", "Station Locker & Patrol Gear");
+            NativeMenu menu = new NativeMenu("Duty & Station HQ", "Office, Armory & Garage Bay");
             pool.Add(menu);
 
-            NativeItem dutyItem = new NativeItem("Toggle Duty (10-41 / 10-42)", "Go on or off patrol duty instantly.");
+            NativeItem dutyItem = new NativeItem("Toggle Duty (10-41 / 10-42)", "Go on or off patrol duty.");
             dutyItem.Activated += (s, e) => ToggleDuty();
             menu.Add(dutyItem);
 
-            NativeListItem<string> uniformList = new NativeListItem<string>("Equip Uniform", "Select agency uniform.",
-                new string[] { "BCSO Sheriff Deputy", "LSPD Patrol Officer", "SAHP Highway Trooper" });
-            uniformList.Activated += (s, e) =>
-            {
-                if (uniformList.SelectedIndex == 0) SetPlayerUniform(PedHash.Sheriff01SMY, "BCSO Deputy");
-                else if (uniformList.SelectedIndex == 1) SetPlayerUniform(PedHash.Cop01SMY, "LSPD Officer");
-                else SetPlayerUniform(PedHash.Hwaycop01SMY, "SAHP Trooper");
-            };
-            menu.Add(uniformList);
+            string[] stNames = new string[Stations.Count];
+            for (int i = 0; i < Stations.Count; i++) stNames[i] = Stations[i].Name;
+            NativeListItem<string> travelItem = new NativeListItem<string>("Fast-Travel Precinct", "Warp you & cruiser to any HQ (incl. Paleto Bay!).", stNames);
+            travelItem.Activated += (s, e) => { menu.Visible = false; FastTravelToStation(Stations[travelItem.SelectedIndex]); };
+            menu.Add(travelItem);
 
-            NativeListItem<string> carList = new NativeListItem<string>("Issue Patrol Vehicle", "Spawn patrol unit.",
-                new string[] { "Sheriff SUV (Tahoe)", "Sheriff Cruiser", "LSPD Interceptor", "Unmarked Cruiser" });
+            NativeItem repairItem = new NativeItem("Garage: Repair & Wash Cruiser", "Fixes damage and cleans patrol car.");
+            repairItem.Activated += (s, e) => RepairAndWashCruiser();
+            menu.Add(repairItem);
+
+            NativeListItem<string> carList = new NativeListItem<string>("Garage: Spawn Add-On Cruiser", "Your 4 selected patrol vehicles.",
+                new string[] { "Police Cruiser Utility (polnscout)", "Police Cruiser Slicktop (polnscout3)", "BCSO Alamo 2015 (bcsoalamo)", "BCSO Stanier (bcsostanier)" });
             carList.Activated += (s, e) =>
             {
-                if (carList.SelectedIndex == 0) SpawnPatrolVehicle("sheriff2", "Sheriff SUV");
-                else if (carList.SelectedIndex == 1) SpawnPatrolVehicle("sheriff", "Sheriff Cruiser");
-                else if (carList.SelectedIndex == 2) SpawnPatrolVehicle("police3", "LSPD Interceptor");
-                else SpawnPatrolVehicle("police4", "Unmarked Cruiser");
+                string[] models = { "polnscout", "polnscout3", "bcsoalamo", "bcsostanier" };
+                SpawnPatrolVehicle(models[carList.SelectedIndex], carList.SelectedItem);
             };
             menu.Add(carList);
 
-            NativeItem armorItem = new NativeItem("Trunk: Replenish Armor & Ammo", "Put on a fresh ballistic vest and reload all mags.");
+            NativeItem armorItem = new NativeItem("Armory: Replenish Armor & Ammo", "Fresh ballistic vest & reload mags.");
             armorItem.Activated += (s, e) =>
             {
                 OpenTrunk(true);
@@ -288,11 +312,11 @@ namespace BlueLineLSPDFR
                 p.Armor = 100;
                 p.Weapons.Give(WeaponHash.CombatPistol, 180, false, true);
                 p.Weapons.Give(WeaponHash.CarbineRifle, 240, false, true);
-                PoliceData.Notify("~g~[KINETIC]~w~ Armor & Ammo replenished.");
+                PoliceData.Notify("~g~[Armory]~w~ Armor & Ammo replenished.");
             };
             menu.Add(armorItem);
 
-            NativeItem arItem = new NativeItem("Trunk: Equip AR-15 Carbine", "Pull patrol rifle from trunk rack.");
+            NativeItem arItem = new NativeItem("Armory: Equip AR-15 Carbine", "Pull patrol rifle from rack.");
             arItem.Activated += (s, e) =>
             {
                 OpenTrunk(true);
@@ -301,7 +325,7 @@ namespace BlueLineLSPDFR
             };
             menu.Add(arItem);
 
-            NativeItem sgItem = new NativeItem("Trunk: Equip Pump Shotgun", "Pull 12-gauge shotgun from trunk.");
+            NativeItem sgItem = new NativeItem("Armory: Equip Pump Shotgun", "Pull 12-gauge shotgun.");
             sgItem.Activated += (s, e) =>
             {
                 OpenTrunk(true);
@@ -319,11 +343,11 @@ namespace BlueLineLSPDFR
             };
             menu.Add(extItem);
 
-            NativeItem tqItem = new NativeItem("Medical: Apply CAT Tourniquet", "Stop active bleeding & stabilize officer health.");
+            NativeItem tqItem = new NativeItem("Medical: Apply CAT Tourniquet", "Stop active bleeding.");
             tqItem.Activated += (s, e) => ApplyTourniquet();
             menu.Add(tqItem);
 
-            NativeItem closeTrunk = new NativeItem("Close Patrol Trunk", "Shut the rear tailgate/trunk.");
+            NativeItem closeTrunk = new NativeItem("Close Patrol Trunk", "Shut rear tailgate/trunk.");
             closeTrunk.Activated += (s, e) => OpenTrunk(false);
             menu.Add(closeTrunk);
 
