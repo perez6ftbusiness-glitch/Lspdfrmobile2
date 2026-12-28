@@ -24,17 +24,55 @@ namespace BlueLineLSPDFR
         public static string LastAlprPlate = "";
         public static string LastAlprModel = "";
         public static string LastAlprStatus = "CLEAR";
-        public static int LastAlprLevel = 0; // 0 = green, 1 = amber, 2 = red
+        public static int LastAlprLevel = 0;
 
         private static int _lastAlprScanTime = 0;
         private static int _lastPursuitBlipUpdate = 0;
         private static bool _occupantsAlerted = false;
+
+        // Hold Lights button detector (no menu needed to initiate stop!)
+        private static int _lightsHoldStartMs = 0;
+        private static bool _lightsHoldFired = false;
 
         public static void TickSlow()
         {
             if (!PoliceData.OnDuty) return;
 
             Ped player = Game.Player.Character;
+
+            // Hold Lights button (Control.VehicleHeadlight) in cruiser to pull over car ahead (like LSPatrol!)
+            if (player.IsInVehicle() && player.CurrentVehicle != null
+                && player.CurrentVehicle.ClassType == VehicleClass.Emergency
+                && !VulcanMDT.IsVisible)
+            {
+                bool holdingLights = PoliceData.IsControlPressed(Control.VehicleHeadlight);
+                if (holdingLights)
+                {
+                    if (_lightsHoldStartMs == 0)
+                    {
+                        _lightsHoldStartMs = Game.GameTime;
+                    }
+                    else if (!_lightsHoldFired && Game.GameTime - _lightsHoldStartMs >= 320)
+                    {
+                        _lightsHoldFired = true;
+                        Vehicle cruiser = player.CurrentVehicle;
+                        cruiser.IsSirenActive = true;
+                        Function.Call(Hash.PLAY_SOUND_FRONTEND, -1, "SELECT", "HUD_FRONTEND_DEFAULT_SOUNDSET", false);
+                        TryToggleTrafficStop();
+                    }
+                }
+                else
+                {
+                    _lightsHoldStartMs = 0;
+                    _lightsHoldFired = false;
+                }
+            }
+            else
+            {
+                _lightsHoldStartMs = 0;
+                _lightsHoldFired = false;
+            }
+
             if (AlprEnabled && State == StopState.None && player.IsInVehicle() && player.CurrentVehicle != null && player.CurrentVehicle.ClassType == VehicleClass.Emergency)
             {
                 if (Game.GameTime - _lastAlprScanTime > 1000)
@@ -125,21 +163,9 @@ namespace BlueLineLSPDFR
 
                     LastAlprPlate = rec.Plate;
                     LastAlprModel = rec.ModelName;
-                    if (rec.IsStolen)
-                    {
-                        LastAlprStatus = "STOLEN";
-                        LastAlprLevel = 2;
-                    }
-                    else if (rec.OwnerLicense != LicenseStatus.Valid)
-                    {
-                        LastAlprStatus = "SUSP LIC";
-                        LastAlprLevel = 1;
-                    }
-                    else
-                    {
-                        LastAlprStatus = "EXP REG";
-                        LastAlprLevel = 1;
-                    }
+                    if (rec.IsStolen) { LastAlprStatus = "STOLEN"; LastAlprLevel = 2; }
+                    else if (rec.OwnerLicense != LicenseStatus.Valid) { LastAlprStatus = "SUSP LIC"; LastAlprLevel = 1; }
+                    else { LastAlprStatus = "EXP REG"; LastAlprLevel = 1; }
 
                     PoliceData.PlayAlprAlertSound();
                     PoliceData.Notify("~b~[ALPR]~w~ " + rec.ModelName + " [" + rec.Plate + "] — " + LastAlprStatus);
@@ -233,7 +259,6 @@ namespace BlueLineLSPDFR
             {
                 TargetDriver.BlockPermanentEvents = true;
 
-                // Align cleanly PARALLEL to the road heading on the right asphalt lane (never climb lawns!)
                 Vector3 probe = TargetVehicle.Position + TargetVehicle.ForwardVector * 18f;
                 OutputArgument outPos = new OutputArgument();
                 OutputArgument outHeading = new OutputArgument();
@@ -266,7 +291,6 @@ namespace BlueLineLSPDFR
                     parkHeading = TargetVehicle.Heading;
                 }
 
-                // Mode 0 = parallel park along lane heading, keepEngineOn = true
                 Function.Call(Hash.TASK_VEHICLE_PARK, TargetDriver.Handle, TargetVehicle.Handle,
                     parkPos.X, parkPos.Y, parkPos.Z, parkHeading, 0, 14f, true);
             }
@@ -341,6 +365,30 @@ namespace BlueLineLSPDFR
             PoliceData.LastInspectedPed = TargetDriverRec;
             PoliceData.LastInspectedVehicle = TargetVehicleRec;
 
+            // Driver hand-off animation + officer receiving documents
+            Function.Call(Hash.REQUEST_ANIM_DICT, "mp_common");
+            int waitStart = Game.GameTime;
+            while (!Function.Call<bool>(Hash.HAS_ANIM_DICT_LOADED, "mp_common") && Game.GameTime - waitStart < 300)
+                Script.Wait(15);
+
+            if (Function.Call<bool>(Hash.HAS_ANIM_DICT_LOADED, "mp_common"))
+            {
+                if (TargetDriver != null && TargetDriver.Exists() && !TargetDriver.IsDead)
+                {
+                    Function.Call(Hash.TASK_PLAY_ANIM, TargetDriver.Handle, "mp_common", "givetake1_a",
+                        8.0f, -8.0f, 1500, 48, 0f, false, false, false);
+                }
+                if (!Game.Player.Character.IsInVehicle())
+                {
+                    Function.Call(Hash.TASK_PLAY_ANIM, Game.Player.Character.Handle, "mp_common", "givetake1_b",
+                        8.0f, -8.0f, 1500, 48, 0f, false, false, false);
+                }
+            }
+
+            // Show authentic visual Driver License (with live mugshot photo!) + Reg & Insurance cards!
+            UiRenderer.ShowDocuments(TargetDriverRec, TargetVehicleRec, 11000);
+            SuspectAndEvidence.PlayRadioAnim();
+
             string ownerMsg = TargetDriverRec.FullName == TargetVehicleRec.OwnerName
                 ? "It's registered to me."
                 : "It's my buddy's car (" + TargetVehicleRec.OwnerName + "). He lent it to me.";
@@ -349,11 +397,11 @@ namespace BlueLineLSPDFR
                 : "Here's my ID... wait, suspended?! Nobody told me!";
 
             PoliceData.Subtitle("~y~" + TargetDriverRec.FullName + ":~w~ \"" + licMsg + " " + ownerMsg + "\"", 5000);
-            PoliceData.Notify("~b~[ID]~w~ " + TargetDriverRec.FullName + " | DOB: " + TargetDriverRec.DOB + " | Lic: " + TargetDriverRec.License);
         }
 
         public static void DismissTrafficStop()
         {
+            UiRenderer.HideDocuments();
             if (TargetDriver != null && TargetDriver.Exists() && !TargetDriver.IsDead && !SuspectAndEvidence.IsCuffed(TargetDriver))
             {
                 TargetDriver.BlockPermanentEvents = false;
@@ -376,6 +424,7 @@ namespace BlueLineLSPDFR
 
         public static void EndTrafficStop(bool keepEntities)
         {
+            UiRenderer.HideDocuments();
             if (TargetBlip != null && TargetBlip.Exists()) TargetBlip.Delete();
             TargetBlip = null;
             if (!keepEntities)
@@ -397,12 +446,12 @@ namespace BlueLineLSPDFR
             alprToggle.CheckboxChanged += (s, e) => AlprEnabled = alprToggle.Checked;
             menu.Add(alprToggle);
 
-            NativeItem startStop = new NativeItem("Start / Clear Traffic Stop", "Pull over car ahead or clear stop.");
+            NativeItem startStop = new NativeItem("Start / Clear Traffic Stop", "Or hold Lights button behind car.");
             startStop.Activated += (s, e) => TryToggleTrafficStop();
             menu.Add(startStop);
 
-            NativeItem askId = new NativeItem("Ask for ID & Question Driver", "Syncs driver card to Vulcan MDT.");
-            askId.Activated += (s, e) => AskForIDAndExplain();
+            NativeItem askId = new NativeItem("Ask for Documents (Photo ID)", "Shows Driver License, Reg & Insurance.");
+            askId.Activated += (s, e) => { menu.Visible = false; AskForIDAndExplain(); };
             menu.Add(askId);
 
             NativeItem felonyOut = new NativeItem("Felony Stop: Order Out", "Everyone exits with hands up.");
@@ -417,7 +466,7 @@ namespace BlueLineLSPDFR
             searchCar.Activated += (s, e) => SuspectAndEvidence.SearchVehicle(TargetVehicle);
             menu.Add(searchCar);
 
-            NativeItem handPartner = new NativeItem("Partner: Handle Driver", "Deputy Van walks up & runs info.");
+            NativeItem handPartner = new NativeItem("Partner: Handle Driver", "Deputy Van walks up & checks docs.");
             handPartner.Activated += (s, e) => PartnerAndBackup.PartnerHandleStop();
             menu.Add(handPartner);
 
