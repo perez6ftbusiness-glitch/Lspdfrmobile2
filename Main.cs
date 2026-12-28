@@ -21,6 +21,7 @@ namespace BlueLineLSPDFR
         private readonly ObjectPool _pool = new ObjectPool();
         private NativeMenu _mainMenu;
         private NativeMenu _dutyMenu;
+        private NativeMenu _wardrobeMenu;
         private NativeMenu _stopMenu;
         private NativeMenu _suspectMenu;
         private NativeMenu _backupMenu;
@@ -29,6 +30,10 @@ namespace BlueLineLSPDFR
         private int _lastSlowTick = 0;
         private int _lastInputMs = 0;
         private int _lastDownTapMs = 0;
+
+        // Clean hold-Lights detector in cruiser (NEVER accepts 911 calls!)
+        private int _ctxHoldStartMs = 0;
+        private bool _ctxHoldFired = false;
 
         public Main()
         {
@@ -40,6 +45,7 @@ namespace BlueLineLSPDFR
 
             _mainMenu = new NativeMenu("BLUELINE PATROL", PoliceData.Callsign + " | iPad Portable");
             _dutyMenu = DutyAndTrunk.BuildMenu(_pool);
+            _wardrobeMenu = AppearanceAndFleet.BuildMenu(_pool);
             _stopMenu = TrafficStopAndALPR.BuildMenu(_pool);
             _suspectMenu = SuspectAndEvidence.BuildMenu(_pool);
             _backupMenu = PartnerAndBackup.BuildMenu(_pool);
@@ -49,26 +55,28 @@ namespace BlueLineLSPDFR
             _pool.Add(_mainMenu);
 
             _dutyMenu.Parent = _mainMenu;
+            _wardrobeMenu.Parent = _mainMenu;
             _stopMenu.Parent = _mainMenu;
             _suspectMenu.Parent = _mainMenu;
             _backupMenu.Parent = _mainMenu;
             _calloutMenu.Parent = _mainMenu;
 
-            // Modern dark slate theme + shifted clear of Keypad & L3+R3 on iPad
             StyleMenu(_mainMenu);
             StyleMenu(_dutyMenu);
+            StyleMenu(_wardrobeMenu);
             StyleMenu(_stopMenu);
             StyleMenu(_suspectMenu);
             StyleMenu(_backupMenu);
             StyleMenu(_calloutMenu);
 
-            LinkSubmenu("Duty & Trunk Arsenal", "10-41/42, Uniforms, Cruisers, Vest & Tourniquet", _dutyMenu);
-            LinkSubmenu("Traffic Stop & ALPR", "Parallel curb stops, felony stop & questioning", _stopMenu);
-            LinkSubmenu("Suspect & Evidence", "Stop ped, cuff, escort, search & field test", _suspectMenu);
-            LinkSubmenu("Backup & Units", "Deputy Van AI, Code 3, EMS, Fire, Coroner, Tow", _backupMenu);
+            LinkSubmenu("Duty & Trunk Arsenal", "10-41/42, Vest, Rifle, Shotgun & Tourniquet", _dutyMenu);
+            LinkSubmenu("Wardrobe & Fleet", "Custom EUP Vests, Belts, Hats & Patrol Cars", _wardrobeMenu);
+            LinkSubmenu("Traffic Stop & ALPR", "Parallel curb stops, felony stop & photo ID", _stopMenu);
+            LinkSubmenu("Suspect & Evidence", "Animated cuff, search, kneel & rear-door load", _suspectMenu);
+            LinkSubmenu("Backup & Units", "Custom Partner, Code 3, EMS, Fire, Coroner, Tow", _backupMenu);
             LinkSubmenu("Dispatch Callouts", "Accept, trigger or clear 911 callouts", _calloutMenu);
 
-            NativeItem mdtItem = new NativeItem("Vulcan MDT Tablet", "Open dark-mode records, ALPR, report & docket UI.");
+            NativeItem mdtItem = new NativeItem("Vulcan MDT Tablet", "Dark-mode records, mugshots, report & docket.");
             mdtItem.Activated += (s, e) =>
             {
                 _mainMenu.Visible = false;
@@ -79,7 +87,7 @@ namespace BlueLineLSPDFR
 
         private void StyleMenu(NativeMenu menu)
         {
-            menu.Offset = new PointF(175f, 80f);
+            menu.Offset = new PointF(185f, 80f);
             menu.Width = 420f;
             menu.Banner = new ScaledRectangle(PointF.Empty, new SizeF(420f, 100f)) { Color = Color.FromArgb(245, 14, 20, 32) };
             if (menu.BannerText != null)
@@ -133,7 +141,6 @@ namespace BlueLineLSPDFR
 
             HandleTouchAndControllerInputs();
 
-            // 350ms throttled tick for cooler M5 iPad thermals
             if (Game.GameTime - _lastSlowTick >= 350)
             {
                 _lastSlowTick = Game.GameTime;
@@ -151,7 +158,6 @@ namespace BlueLineLSPDFR
 
         private void HandleTouchAndControllerInputs()
         {
-            // F7 toggles Main BlueLine Menu (or closes Vulcan MDT tablet if open)
             short f7State = GetAsyncKeyState(VK_F7);
             bool f7Down = (f7State & 0x8000) != 0;
             bool f7Tapped = (f7State & 0x0001) != 0;
@@ -166,9 +172,40 @@ namespace BlueLineLSPDFR
             _f7WasDown = f7Down;
 
             if (VulcanMDT.IsVisible) return;
-            if (Game.GameTime - _lastInputMs < 280) return;
 
             Ped player = Game.Player.Character;
+            bool inCruiser = PoliceData.OnDuty && player.IsInVehicle() && player.CurrentVehicle != null
+                && player.CurrentVehicle.ClassType == VehicleClass.Emergency;
+
+            // IN-VEHICLE ONLY: Hold Lights (Context OR Headlight) for 0.35s = Pull Over / Clear Traffic Stop
+            if (inCruiser && !IsAnyMenuOpen())
+            {
+                bool holdingStopKey = PoliceData.IsControlPressed(Control.Context)
+                    || PoliceData.IsControlPressed(Control.VehicleHeadlight);
+                if (holdingStopKey)
+                {
+                    if (_ctxHoldStartMs == 0) _ctxHoldStartMs = Game.GameTime;
+                    else if (!_ctxHoldFired && Game.GameTime - _ctxHoldStartMs >= 320)
+                    {
+                        _ctxHoldFired = true;
+                        _lastInputMs = Game.GameTime;
+                        player.CurrentVehicle.IsSirenActive = true;
+                        TrafficStopAndALPR.TryToggleTrafficStop();
+                    }
+                }
+                else
+                {
+                    _ctxHoldStartMs = 0;
+                    _ctxHoldFired = false;
+                }
+            }
+            else
+            {
+                _ctxHoldStartMs = 0;
+                _ctxHoldFired = false;
+            }
+
+            if (Game.GameTime - _lastInputMs < 280) return;
 
             if (PoliceData.IsControlPressed(Control.Aim) && PoliceData.IsControlJustPressed(Control.Context))
             {
@@ -191,23 +228,20 @@ namespace BlueLineLSPDFR
             if (!IsAnyMenuOpen() && !player.IsInVehicle() && PoliceData.IsControlJustPressed(Control.VehicleRadioWheel))
             {
                 _lastInputMs = Game.GameTime;
-                if (PoliceData.OnDuty)
-                    VulcanMDT.Toggle();
-                else
-                    PoliceData.Notify("~y~Go 10-41 On Duty first to access Vulcan MDT.");
+                if (PoliceData.OnDuty) VulcanMDT.Toggle();
+                else PoliceData.Notify("~y~Go 10-41 On Duty first to access Vulcan MDT.");
                 return;
             }
 
-            if (PoliceData.OnDuty && !IsAnyMenuOpen() && player.IsInVehicle() && player.CurrentVehicle != null
-                && player.CurrentVehicle.ClassType == VehicleClass.Emergency
-                && PoliceData.IsControlJustPressed(Control.VehicleHorn))
+            if (inCruiser && !IsAnyMenuOpen() && PoliceData.IsControlJustPressed(Control.VehicleHorn))
             {
                 _lastInputMs = Game.GameTime;
                 TrafficStopAndALPR.TryToggleTrafficStop();
                 return;
             }
 
-            if (!IsAnyMenuOpen() && PoliceData.IsControlJustPressed(Control.Context))
+            // ON-FOOT ONLY context button (never conflicts with cruiser Lights button!)
+            if (!IsAnyMenuOpen() && !player.IsInVehicle() && PoliceData.IsControlJustPressed(Control.Context))
             {
                 StationLocation st = DutyAndTrunk.GetNearestStation(player.Position);
                 if (st != null && player.Position.DistanceTo(st.Position) < 4.0f)
@@ -225,14 +259,7 @@ namespace BlueLineLSPDFR
                     return;
                 }
 
-                if (PoliceData.OnDuty && Callouts.PendingType != CalloutType.None)
-                {
-                    _lastInputMs = Game.GameTime;
-                    Callouts.AcceptPendingCallout();
-                    return;
-                }
-
-                if (PoliceData.OnDuty && !player.IsInVehicle())
+                if (PoliceData.OnDuty)
                 {
                     if (TrafficStopAndALPR.State == StopState.Stopped && TrafficStopAndALPR.TargetVehicle != null
                         && TrafficStopAndALPR.TargetVehicle.Exists() && player.Position.DistanceTo(TrafficStopAndALPR.TargetVehicle.Position) < 4.5f)
@@ -245,6 +272,12 @@ namespace BlueLineLSPDFR
                     {
                         _lastInputMs = Game.GameTime;
                         _suspectMenu.Visible = true;
+                        return;
+                    }
+                    if (Callouts.PendingType != CalloutType.None)
+                    {
+                        _lastInputMs = Game.GameTime;
+                        Callouts.AcceptPendingCallout();
                         return;
                     }
                 }
@@ -266,14 +299,14 @@ namespace BlueLineLSPDFR
                         Vector3.Zero, Vector3.Zero, new Vector3(1.5f, 1.5f, 0.9f), Color.FromArgb(140, 0, 120, 255));
                     if (d < 3.5f && !IsAnyMenuOpen())
                     {
-                        PoliceData.ShowHelpThisFrame("Press ~INPUT_CONTEXT~ (D-Pad Right / E) or ~b~F7~w~ for Duty & Locker Menu.");
+                        PoliceData.ShowHelpThisFrame("Tap ~b~F7~w~ -> Duty & Trunk Arsenal to go on duty.");
                     }
                 }
             }
 
             if (DutyAndTrunk.IsNearPatrolTrunk() && !IsAnyMenuOpen())
             {
-                PoliceData.ShowHelpThisFrame("Press ~INPUT_CONTEXT~ (D-Pad Right / E) or ~b~F7~w~ for Trunk Arsenal & Tourniquet.");
+                PoliceData.ShowHelpThisFrame("Tap ~b~F7~w~ -> Duty & Trunk Arsenal for gear & Tourniquet.");
             }
             else if (PoliceData.OnDuty && PoliceData.IsOfficerBleeding && !IsAnyMenuOpen())
             {
@@ -288,6 +321,7 @@ namespace BlueLineLSPDFR
                 VulcanMDT.Close();
                 _mainMenu.Visible = false;
                 _dutyMenu.Visible = false;
+                _wardrobeMenu.Visible = false;
                 _stopMenu.Visible = false;
                 _suspectMenu.Visible = false;
                 _backupMenu.Visible = false;
@@ -302,13 +336,14 @@ namespace BlueLineLSPDFR
         private bool IsAnyMenuOpen()
         {
             return VulcanMDT.IsVisible || _mainMenu.Visible || _dutyMenu.Visible ||
-                   _stopMenu.Visible || _stopMenu.Visible || _suspectMenu.Visible ||
+                   _wardrobeMenu.Visible || _stopMenu.Visible || _suspectMenu.Visible ||
                    _backupMenu.Visible || _calloutMenu.Visible;
         }
 
         private void OnAborted(object sender, EventArgs e)
         {
             PoliceData.TrafficDensityOverride = -1f;
+            UiRenderer.ClearHeadshots();
             DutyAndTrunk.CleanupBlips();
             PartnerAndBackup.DismissPartner();
             PartnerAndBackup.DismissAllBackup();
