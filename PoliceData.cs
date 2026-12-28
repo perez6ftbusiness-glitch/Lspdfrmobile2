@@ -21,12 +21,7 @@ namespace BlueLineLSPDFR
 
         public ChargeDef(string code, string title, string category, bool isFelony, int fine, int months)
         {
-            Code = code;
-            Title = title;
-            Category = category;
-            IsFelony = isFelony;
-            BaseFine = fine;
-            MaxMonths = months;
+            Code = code; Title = title; Category = category; IsFelony = isFelony; BaseFine = fine; MaxMonths = months;
         }
     }
 
@@ -59,12 +54,15 @@ namespace BlueLineLSPDFR
         public bool WillFleeOrFight { get; set; }
         public bool Searched { get; set; }
 
-        // DUI & Oral Swab state
         public bool IsIntoxicated { get; set; }
         public double BacLevel { get; set; }
         public string OralSwabResult { get; set; }
         public bool BreathTested { get; set; }
         public bool SwabTested { get; set; }
+
+        // Medical / DOA persistence
+        public bool MedicalChecked { get; set; }
+        public bool IsDoa { get; set; }
 
         public List<EvidenceItem> FoundItems { get; set; } = new List<EvidenceItem>();
     }
@@ -111,7 +109,7 @@ namespace BlueLineLSPDFR
         public static bool OnDuty = false;
         public static string Callsign = "SAM-44";
         public static string OfficerName = "Sgt. M. Powers";
-        public static string AgencyName = "Los Santos Police Department";
+        public static string AgencyName = "Blaine County Sheriff's Office";
 
         public static int StopsCount = 0;
         public static int PlatesRunCount = 0;
@@ -183,13 +181,9 @@ namespace BlueLineLSPDFR
             if (PedCache.TryGetValue(ped.Handle, out existing)) return existing;
 
             bool female = ped.Gender == Gender.Female;
-            string fn = female
-                ? FirstNamesFemale[Rng.Next(FirstNamesFemale.Length)]
-                : FirstNamesMale[Rng.Next(FirstNamesMale.Length)];
+            string fn = female ? FirstNamesFemale[Rng.Next(FirstNamesFemale.Length)] : FirstNamesMale[Rng.Next(FirstNamesMale.Length)];
             string ln = LastNames[Rng.Next(LastNames.Length)];
-            int year = Rng.Next(1972, 2005);
-            int month = Rng.Next(1, 13);
-            int day = Rng.Next(1, 29);
+            int year = Rng.Next(1972, 2005); int month = Rng.Next(1, 13); int day = Rng.Next(1, 29);
 
             int licRoll = Rng.Next(100);
             LicenseStatus lic = LicenseStatus.Valid;
@@ -201,19 +195,10 @@ namespace BlueLineLSPDFR
             bool probation = warrant || Rng.Next(100) < 15;
             bool armed = forceArmed || (warrant && Rng.Next(100) < 65) || Rng.Next(100) < 10;
 
-            // Realistic DUI / BAC generation
             int duiRoll = Rng.Next(100);
-            double bac = 0.00;
-            bool intox = false;
-            if (forceDui || duiRoll < 20)
-            {
-                bac = Math.Round(0.08 + Rng.NextDouble() * 0.16, 2);
-                intox = true;
-            }
-            else if (duiRoll < 32)
-            {
-                bac = Math.Round(0.02 + Rng.NextDouble() * 0.05, 2);
-            }
+            double bac = 0.00; bool intox = false;
+            if (forceDui || duiRoll < 20) { bac = Math.Round(0.08 + Rng.NextDouble() * 0.16, 2); intox = true; }
+            else if (duiRoll < 32) { bac = Math.Round(0.02 + Rng.NextDouble() * 0.05, 2); }
 
             string swab = "Negative";
             int swabRoll = Rng.Next(100);
@@ -224,69 +209,28 @@ namespace BlueLineLSPDFR
 
             PedRecord rec = new PedRecord
             {
-                Handle = ped.Handle,
-                FullName = fn + " " + ln,
-                Gender = female ? "Female" : "Male",
-                DOB = string.Format("{0:D4}-{1:D2}-{2:D2}", year, month, day),
-                Address = Streets[Rng.Next(Streets.Length)],
-                License = lic,
-                WeaponPermit = Rng.Next(100) < 12 ? "Valid CCW" : "None",
-                OnProbation = probation,
-                HasWarrant = warrant,
+                Handle = ped.Handle, FullName = fn + " " + ln, Gender = female ? "Female" : "Male",
+                DOB = string.Format("{0:D4}-{1:D2}-{2:D2}", year, month, day), Address = Streets[Rng.Next(Streets.Length)],
+                License = lic, WeaponPermit = Rng.Next(100) < 12 ? "Valid CCW" : "None",
+                OnProbation = probation, HasWarrant = warrant,
                 WarrantReason = warrant ? (Rng.Next(2) == 0 ? "Failure to Appear (PC 853.7)" : "Probation Violation (PC 1203.2)") : "None",
                 PriorHistory = probation ? "Prior arrest: Brandishing / Traffic violations" : (intox ? "1 prior DUI warning, 2 traffic stops" : "2 prior traffic stops, no warrants"),
                 IsArmed = armed,
                 HiddenWeapon = armed ? (Rng.Next(2) == 0 ? WeaponHash.Pistol : WeaponHash.CombatPistol) : WeaponHash.Unarmed,
                 WillFleeOrFight = forceHostile || (warrant && Rng.Next(100) < 55) || (lic == LicenseStatus.Suspended && Rng.Next(100) < 25),
-                IsIntoxicated = intox,
-                BacLevel = bac,
-                OralSwabResult = swab
+                IsIntoxicated = intox, BacLevel = bac, OralSwabResult = swab,
+                IsDoa = Rng.Next(100) < 45 // ~45% chance of DOA if killed/downed
             };
 
             int itemRoll = Rng.Next(100);
-            if (armed)
-            {
-                rec.FoundItems.Add(new EvidenceItem
-                {
-                    Name = "Beretta 92FS (9mm Pistol)",
-                    FoundLocation = "Waistband",
-                    IsIllegal = rec.WeaponPermit == "None",
-                    OwnerName = rec.FullName
-                });
-            }
+            if (armed) rec.FoundItems.Add(new EvidenceItem { Name = "Beretta 92FS (9mm Pistol)", FoundLocation = "Waistband", IsIllegal = rec.WeaponPermit == "None", OwnerName = rec.FullName });
             if (itemRoll < 30 || forceHostile)
             {
                 NarcoticType sub = Rng.Next(100) < 50 ? NarcoticType.Fentanyl : (Rng.Next(2) == 0 ? NarcoticType.Methamphetamine : NarcoticType.Prescription);
-                rec.FoundItems.Add(new EvidenceItem
-                {
-                    Name = "Clear baggie with 5 unmarked tablets",
-                    FoundLocation = "Right front pocket",
-                    IsIllegal = sub != NarcoticType.Prescription,
-                    IsNarcotic = true,
-                    ActualSubstance = sub,
-                    OwnerName = rec.FullName
-                });
+                rec.FoundItems.Add(new EvidenceItem { Name = "Clear baggie with 5 unmarked tablets", FoundLocation = "Right front pocket", IsIllegal = sub != NarcoticType.Prescription, IsNarcotic = true, ActualSubstance = sub, OwnerName = rec.FullName });
             }
-            else if (intox)
-            {
-                rec.FoundItems.Add(new EvidenceItem
-                {
-                    Name = "Open beer can / half-empty bottle",
-                    FoundLocation = "Center console / jacket pocket",
-                    IsIllegal = true,
-                    OwnerName = rec.FullName
-                });
-            }
-            else
-            {
-                rec.FoundItems.Add(new EvidenceItem
-                {
-                    Name = "Cracked phone & wallet",
-                    FoundLocation = "Pocket",
-                    IsIllegal = false,
-                    OwnerName = rec.FullName
-                });
-            }
+            else if (intox) rec.FoundItems.Add(new EvidenceItem { Name = "Open beer can / bottle", FoundLocation = "Console / pocket", IsIllegal = true, OwnerName = rec.FullName });
+            else rec.FoundItems.Add(new EvidenceItem { Name = "Cracked phone & wallet", FoundLocation = "Pocket", IsIllegal = false, OwnerName = rec.FullName });
 
             PedCache[ped.Handle] = rec;
             return rec;
@@ -301,55 +245,22 @@ namespace BlueLineLSPDFR
             PedRecord driverRec = driver != null && driver.Exists() ? GetOrCreatePedRecord(driver) : null;
             bool borrowedCar = driverRec != null && Rng.Next(100) < 20;
             bool stolen = Rng.Next(100) < 8;
-
-            string ownerName = driverRec != null && !borrowedCar
-                ? driverRec.FullName
-                : FirstNamesMale[Rng.Next(FirstNamesMale.Length)] + " " + LastNames[Rng.Next(LastNames.Length)];
-
-            LicenseStatus ownerLic = driverRec != null && !borrowedCar
-                ? driverRec.License
-                : (Rng.Next(100) < 25 ? LicenseStatus.Suspended : LicenseStatus.Valid);
+            string ownerName = driverRec != null && !borrowedCar ? driverRec.FullName : FirstNamesMale[Rng.Next(FirstNamesMale.Length)] + " " + LastNames[Rng.Next(LastNames.Length)];
+            LicenseStatus ownerLic = driverRec != null && !borrowedCar ? driverRec.License : (Rng.Next(100) < 25 ? LicenseStatus.Suspended : LicenseStatus.Valid);
 
             string plate = Function.Call<string>(Hash.GET_VEHICLE_NUMBER_PLATE_TEXT, veh.Handle);
-            if (string.IsNullOrWhiteSpace(plate))
-                plate = string.Format("{0:D2}{1}{2}{3:D3}", Rng.Next(10, 99), (char)Rng.Next('A', 'Z'), (char)Rng.Next('A', 'Z'), Rng.Next(100, 999));
+            if (string.IsNullOrWhiteSpace(plate)) plate = string.Format("{0:D2}{1}{2}{3:D3}", Rng.Next(10, 99), (char)Rng.Next('A', 'Z'), (char)Rng.Next('A', 'Z'), Rng.Next(100, 999));
 
             VehicleRecord vrec = new VehicleRecord
             {
-                Handle = veh.Handle,
-                Plate = plate.Trim(),
-                ModelName = veh.DisplayName ?? "Vehicle",
-                OwnerName = ownerName,
-                OwnerAddress = Streets[Rng.Next(Streets.Length)],
-                OwnerLicense = ownerLic,
-                RegistrationValid = Rng.Next(100) > 12,
-                InsuranceValid = Rng.Next(100) > 10,
-                IsStolen = stolen
+                Handle = veh.Handle, Plate = plate.Trim(), ModelName = veh.DisplayName ?? "Vehicle",
+                OwnerName = ownerName, OwnerAddress = Streets[Rng.Next(Streets.Length)],
+                OwnerLicense = ownerLic, RegistrationValid = Rng.Next(100) > 12, InsuranceValid = Rng.Next(100) > 10, IsStolen = stolen
             };
 
             int carRoll = Rng.Next(100);
-            if (carRoll < 22)
-            {
-                vrec.FoundItems.Add(new EvidenceItem
-                {
-                    Name = "Glass tube coated in white residue",
-                    FoundLocation = "Back right seat",
-                    IsIllegal = true,
-                    IsNarcotic = true,
-                    ActualSubstance = NarcoticType.Methamphetamine,
-                    OwnerName = ownerName
-                });
-            }
-            if (carRoll < 45)
-            {
-                vrec.FoundItems.Add(new EvidenceItem
-                {
-                    Name = "Empty liquor bottle & leather gloves",
-                    FoundLocation = "Passenger floorboard",
-                    IsIllegal = false,
-                    OwnerName = ownerName
-                });
-            }
+            if (carRoll < 22) vrec.FoundItems.Add(new EvidenceItem { Name = "Glass tube coated in white residue", FoundLocation = "Back right seat", IsIllegal = true, IsNarcotic = true, ActualSubstance = NarcoticType.Methamphetamine, OwnerName = ownerName });
+            if (carRoll < 45) vrec.FoundItems.Add(new EvidenceItem { Name = "Empty liquor bottle & leather gloves", FoundLocation = "Passenger floorboard", IsIllegal = false, OwnerName = ownerName });
 
             VehicleCache[veh.Handle] = vrec;
             return vrec;
@@ -357,19 +268,14 @@ namespace BlueLineLSPDFR
 
         public static void FileReport(CaseReport report)
         {
-            if (string.IsNullOrEmpty(report.CaseNumber))
-                report.CaseNumber = string.Format("R26-{0:D5}", Rng.Next(10000, 99999));
+            if (string.IsNullOrEmpty(report.CaseNumber)) report.CaseNumber = string.Format("R26-{0:D5}", Rng.Next(10000, 99999));
             report.Timestamp = DateTime.Now.ToString("HH:mm");
             report.CreatedGameTime = Game.GameTime;
-
             int fine = 0; int months = 0;
             foreach (ChargeDef c in report.Charges) { fine += c.BaseFine; months += c.MaxMonths; }
-            report.TotalFine = fine;
-            report.TotalMonths = months;
-
+            report.TotalFine = fine; report.TotalMonths = months;
             if (report.Outcome == ReportOutcome.Citation) CitationsCount++;
             if (report.Outcome == ReportOutcome.Arrest) ArrestsCount++;
-
             Reports.Insert(0, report);
         }
 
@@ -382,17 +288,12 @@ namespace BlueLineLSPDFR
                 if (!r.CourtResolved && r.Outcome != ReportOutcome.Warning && (now - r.CreatedGameTime) > 25000)
                 {
                     r.CourtResolved = true;
-                    if (r.Charges.Count == 0)
-                    {
-                        r.CourtVerdict = "Dismissed / No Charges";
-                    }
+                    if (r.Charges.Count == 0) r.CourtVerdict = "Dismissed / No Charges";
                     else
                     {
                         int actualMonths = r.TotalMonths > 0 ? Math.Max(1, (int)(r.TotalMonths * (0.65 + Rng.NextDouble() * 0.35))) : 0;
                         int actualFine = r.TotalFine > 0 ? (int)(r.TotalFine * (0.75 + Rng.NextDouble() * 0.25)) : 0;
-                        r.CourtVerdict = actualMonths > 0
-                            ? string.Format("Convicted - ${0:N0} fine, {1} months prison", actualFine, actualMonths)
-                            : string.Format("Guilty / Fine Paid - ${0:N0}", actualFine);
+                        r.CourtVerdict = actualMonths > 0 ? string.Format("Convicted - ${0:N0} fine, {1} months prison", actualFine, actualMonths) : string.Format("Guilty / Fine Paid - ${0:N0}", actualFine);
                     }
                     Notify("~b~[Court Docket]~w~ Case " + r.CaseNumber + " (" + r.SubjectName + "): " + r.CourtVerdict);
                 }
@@ -420,53 +321,23 @@ namespace BlueLineLSPDFR
             Function.Call((Hash)0x238FFE5C7B0498A6, 0, false, false, -1);
         }
 
-        public static void PlayRadioBeep()
-        {
-            Function.Call(Hash.PLAY_SOUND_FRONTEND, -1, "Click", "DLC_HEIST_HACKING_SNAKE_SOUNDS", false);
-        }
-
-        public static void PlayRadioAck()
-        {
-            Function.Call(Hash.PLAY_SOUND_FRONTEND, -1, "CONFIRM_BEEP", "HUD_MINI_GAME_SOUNDSET", false);
-        }
-
-        public static void PlayDispatchTone()
-        {
-            Function.Call(Hash.PLAY_SOUND_FRONTEND, -1, "5_Second_Timer", "DLC_HEIST_GENERAL_FRONTEND_SOUNDS", false);
-        }
-
-        public static void PlayDispatchCode3Tone()
-        {
-            Function.Call(Hash.PLAY_SOUND_FRONTEND, -1, "Event_Start_Text", "GTAO_FM_Events_Soundset", false);
-        }
-
-        public static void PlayAlprAlertSound()
-        {
-            Function.Call(Hash.PLAY_SOUND_FRONTEND, -1, "Pin_Good", "DLC_HEIST_BIOLAB_PREP_HACKING_SOUNDS", false);
-        }
+        public static void PlayRadioBeep() { Function.Call(Hash.PLAY_SOUND_FRONTEND, -1, "Click", "DLC_HEIST_HACKING_SNAKE_SOUNDS", false); }
+        public static void PlayRadioAck() { Function.Call(Hash.PLAY_SOUND_FRONTEND, -1, "CONFIRM_BEEP", "HUD_MINI_GAME_SOUNDSET", false); }
+        public static void PlayDispatchTone() { Function.Call(Hash.PLAY_SOUND_FRONTEND, -1, "5_Second_Timer", "DLC_HEIST_GENERAL_FRONTEND_SOUNDS", false); }
+        public static void PlayDispatchCode3Tone() { Function.Call(Hash.PLAY_SOUND_FRONTEND, -1, "Event_Start_Text", "GTAO_FM_Events_Soundset", false); }
+        public static void PlayAlprAlertSound() { Function.Call(Hash.PLAY_SOUND_FRONTEND, -1, "Pin_Good", "DLC_HEIST_BIOLAB_PREP_HACKING_SOUNDS", false); }
 
         public static void PlayBreathalyzerBeep(bool overLimit)
         {
-            if (overLimit)
-                Function.Call(Hash.PLAY_SOUND_FRONTEND, -1, "Beep_Red", "DLC_HEIST_HACKING_SNAKE_SOUNDS", false);
-            else
-                Function.Call(Hash.PLAY_SOUND_FRONTEND, -1, "Beep_Green", "DLC_HEIST_HACKING_SNAKE_SOUNDS", false);
+            Function.Call(Hash.PLAY_SOUND_FRONTEND, -1, overLimit ? "Beep_Red" : "Beep_Green", "DLC_HEIST_HACKING_SNAKE_SOUNDS", false);
         }
 
-        public static bool IsControlPressed(Control ctrl)
-        {
-            return Function.Call<bool>((Hash)0xF3A21BCD95725A4A, 0, (int)ctrl);
-        }
-
-        public static bool IsControlJustPressed(Control ctrl)
-        {
-            return Function.Call<bool>((Hash)0x580417101DDB492F, 0, (int)ctrl);
-        }
+        public static bool IsControlPressed(Control ctrl) { return Function.Call<bool>((Hash)0xF3A21BCD95725A4A, 0, (int)ctrl); }
+        public static bool IsControlJustPressed(Control ctrl) { return Function.Call<bool>((Hash)0x580417101DDB492F, 0, (int)ctrl); }
 
         public static string GetStreetName(Vector3 pos)
         {
-            OutputArgument streetHash = new OutputArgument();
-            OutputArgument crossHash = new OutputArgument();
+            OutputArgument streetHash = new OutputArgument(); OutputArgument crossHash = new OutputArgument();
             Function.Call(Hash.GET_STREET_NAME_AT_COORD, pos.X, pos.Y, pos.Z, streetHash, crossHash);
             string s1 = Function.Call<string>(Hash.GET_STREET_NAME_FROM_HASH_KEY, streetHash.GetResult<int>());
             return string.IsNullOrEmpty(s1) ? "Route 1" : s1;
@@ -474,20 +345,15 @@ namespace BlueLineLSPDFR
 
         public static string GetFullLocationLabel(Vector3 pos)
         {
-            OutputArgument streetHash = new OutputArgument();
-            OutputArgument crossHash = new OutputArgument();
+            OutputArgument streetHash = new OutputArgument(); OutputArgument crossHash = new OutputArgument();
             Function.Call(Hash.GET_STREET_NAME_AT_COORD, pos.X, pos.Y, pos.Z, streetHash, crossHash);
             string s1 = Function.Call<string>(Hash.GET_STREET_NAME_FROM_HASH_KEY, streetHash.GetResult<int>());
             string s2 = Function.Call<string>(Hash.GET_STREET_NAME_FROM_HASH_KEY, crossHash.GetResult<int>());
             string zoneCode = Function.Call<string>(Hash.GET_NAME_OF_ZONE, pos.X, pos.Y, pos.Z);
             string zone;
-            if (string.IsNullOrEmpty(zoneCode) || !ZoneNames.TryGetValue(zoneCode, out zone))
-                zone = "Los Santos";
-
-            if (!string.IsNullOrEmpty(s1) && !string.IsNullOrEmpty(s2))
-                return s1 + " / " + s2 + " • " + zone;
-            if (!string.IsNullOrEmpty(s1))
-                return s1 + " • " + zone;
+            if (string.IsNullOrEmpty(zoneCode) || !ZoneNames.TryGetValue(zoneCode, out zone)) zone = "Los Santos";
+            if (!string.IsNullOrEmpty(s1) && !string.IsNullOrEmpty(s2)) return s1 + " / " + s2 + " • " + zone;
+            if (!string.IsNullOrEmpty(s1)) return s1 + " • " + zone;
             return zone;
         }
 
@@ -500,13 +366,11 @@ namespace BlueLineLSPDFR
 
         public static Ped SpawnCopPed(Vector3 pos, float heading)
         {
-            Model copModel = new Model(PedHash.Cop01SMY);
-            copModel.Request(500);
+            Model copModel = new Model(PedHash.Cop01SMY); copModel.Request(500);
             Ped p = World.CreatePed(copModel, pos, heading);
             if (p != null && p.Exists())
             {
-                SetAsCop(p);
-                p.Armor = 100;
+                SetAsCop(p); p.Armor = 100;
                 p.Weapons.Give(WeaponHash.CombatPistol, 120, false, true);
                 p.Weapons.Give(WeaponHash.StunGun, 1, true, true);
             }
