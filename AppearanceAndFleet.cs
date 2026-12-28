@@ -13,13 +13,15 @@ namespace BlueLineLSPDFR
         public string Name;
         public PedHash Model;
         public bool IsFreemode;
-        public int TopDraw, TopTex;     // Built-in cop: Comp 3 (Shirt/Sleeves)
-        public int LegsDraw, LegsTex;   // Built-in cop: Comp 4 (Pants)
-        public int AccDraw, AccTex;     // Built-in cop: Comp 8 (Mic/Nightstick/Belt)
-        public int ArmorDraw, ArmorTex; // Built-in cop: Comp 9 (Vest/Armor)
-        public int DecalDraw, DecalTex; // Built-in cop: Comp 10 (Rank/Name Tag)
-        public int HatDraw, HatTex;     // Prop 0 (Cap / Campaign Hat)
-        public int GlassesDraw, GlassesTex; // Prop 1 (Sunglasses / Shades on Head)
+        public int HeadDraw, HeadTex;
+        public int HairDraw, HairTex;
+        public int TopDraw, TopTex;
+        public int LegsDraw, LegsTex;
+        public int AccDraw, AccTex;
+        public int ArmorDraw, ArmorTex;
+        public int DecalDraw, DecalTex;
+        public int HatDraw, HatTex;
+        public int GlassesDraw, GlassesTex;
     }
 
     public class FleetPreset
@@ -36,13 +38,8 @@ namespace BlueLineLSPDFR
             Name = "LSPD Male (Total Cop Overhaul)",
             Model = PedHash.Cop01SMY,
             IsFreemode = false,
-            TopDraw = 0, TopTex = 0,
-            LegsDraw = 0, LegsTex = 0,
-            AccDraw = 0, AccTex = 0,
-            ArmorDraw = 0, ArmorTex = 0,
-            DecalDraw = 0, DecalTex = 0,
-            HatDraw = -1, HatTex = 0,
-            GlassesDraw = -1, GlassesTex = 0
+            HatDraw = -1,
+            GlassesDraw = -1
         };
 
         public static FleetPreset CurrentFleet = new FleetPreset
@@ -64,16 +61,13 @@ namespace BlueLineLSPDFR
 
         public static readonly List<OutfitPreset> OutfitPresets = new List<OutfitPreset>
         {
-            new OutfitPreset { Name = "LSPD Male (Total Cop Overhaul)", Model = PedHash.Cop01SMY, IsFreemode = false, HatDraw = -1, GlassesDraw = -1 },
-            new OutfitPreset { Name = "LSPD Female (Total Cop Overhaul)", Model = PedHash.Cop01SFY, IsFreemode = false, HatDraw = -1, GlassesDraw = -1 },
-            new OutfitPreset { Name = "BCSO Sheriff Deputy", Model = PedHash.Sheriff01SMY, IsFreemode = false, HatDraw = -1, GlassesDraw = -1 },
-            new OutfitPreset { Name = "SAHP Highway Trooper", Model = PedHash.Hwaycop01SMY, IsFreemode = false, HatDraw = -1, GlassesDraw = -1 },
-            new OutfitPreset { Name = "SWAT Tactical Operator", Model = PedHash.Swat01SMY, IsFreemode = false, HatDraw = -1, GlassesDraw = -1 },
-            new OutfitPreset
-            {
-                Name = "Freemode Tactical (M)", Model = PedHash.FreemodeMale01, IsFreemode = true,
-                TopDraw = 55, LegsDraw = 35, ArmorDraw = 16, DecalDraw = 8, HatDraw = 46, GlassesDraw = 5
-            }
+            new OutfitPreset { Name = "LSPD Male (Total Cop Overhaul)", Model = PedHash.Cop01SMY, IsFreemode = false, HeadDraw = 1, HatDraw = -1, GlassesDraw = -1 },
+            new OutfitPreset { Name = "LSPD Female (Total Cop Overhaul)", Model = PedHash.Cop01SFY, IsFreemode = false, HeadDraw = 0, HatDraw = -1, GlassesDraw = -1 },
+            new OutfitPreset { Name = "BCSO Sheriff Deputy", Model = PedHash.Sheriff01SMY, IsFreemode = false, HeadDraw = 1, HatDraw = 0, GlassesDraw = -1 },
+            new OutfitPreset { Name = "BCSO Female Deputy", Model = PedHash.Sheriff01SFY, IsFreemode = false, HeadDraw = 0, HatDraw = -1, GlassesDraw = -1 },
+            new OutfitPreset { Name = "SAHP Highway Trooper", Model = PedHash.Hwaycop01SMY, IsFreemode = false, HeadDraw = 1, HatDraw = 0, GlassesDraw = 0 },
+            new OutfitPreset { Name = "FIB / Detective Agent", Model = PedHash.FibOffice01SMM, IsFreemode = false, HeadDraw = 0, HatDraw = -1, GlassesDraw = -1 },
+            new OutfitPreset { Name = "SWAT Tactical Operator", Model = PedHash.Swat01SMY, IsFreemode = false, HeadDraw = 0, HatDraw = -1, GlassesDraw = -1 }
         };
 
         public static readonly List<FleetPreset> FleetPresets = new List<FleetPreset>
@@ -95,15 +89,8 @@ namespace BlueLineLSPDFR
             return pool[idx];
         }
 
-        public static string GetRandomLspdCar()
-        {
-            return UseAddOnsForAi ? LspdPatrolPool[PoliceData.Rng.Next(LspdPatrolPool.Length)] : "police3";
-        }
-
-        public static string GetRandomBcsoCar()
-        {
-            return UseAddOnsForAi ? BcsoPatrolPool[PoliceData.Rng.Next(BcsoPatrolPool.Length)] : "sheriff2";
-        }
+        public static string GetRandomLspdCar() { return UseAddOnsForAi ? LspdPatrolPool[PoliceData.Rng.Next(LspdPatrolPool.Length)] : "police3"; }
+        public static string GetRandomBcsoCar() { return UseAddOnsForAi ? BcsoPatrolPool[PoliceData.Rng.Next(BcsoPatrolPool.Length)] : "sheriff2"; }
 
         public static void ApplyPresetToPlayer(OutfitPreset preset)
         {
@@ -134,22 +121,13 @@ namespace BlueLineLSPDFR
         {
             if (p == null || !p.Exists() || o == null) return;
 
-            if (o.IsFreemode)
-            {
-                SafeSetComp(p, 11, o.TopDraw, o.TopTex);
-                SafeSetComp(p, 4, o.LegsDraw, o.LegsTex);
-                SafeSetComp(p, 9, o.ArmorDraw, o.ArmorTex);
-                SafeSetComp(p, 10, o.DecalDraw, o.DecalTex);
-            }
-            else
-            {
-                // Built-in cop ped / Total Cop Overhaul component slots
-                SafeSetComp(p, 3, o.TopDraw, o.TopTex);     // Shirt / Sleeves
-                SafeSetComp(p, 4, o.LegsDraw, o.LegsTex);   // Pants
-                SafeSetComp(p, 8, o.AccDraw, o.AccTex);     // Mic / Belt / Nightstick / Vest
-                SafeSetComp(p, 9, o.ArmorDraw, o.ArmorTex); // Vest / Armor
-                SafeSetComp(p, 10, o.DecalDraw, o.DecalTex);// Rank / Patches / Name Tag
-            }
+            SafeSetComp(p, 0, o.HeadDraw, o.HeadTex);      // Face / Head
+            SafeSetComp(p, 2, o.HairDraw, o.HairTex);      // Hair
+            SafeSetComp(p, 3, o.TopDraw, o.TopTex);        // Shirt / Sleeves
+            SafeSetComp(p, 4, o.LegsDraw, o.LegsTex);      // Trousers
+            SafeSetComp(p, 8, o.AccDraw, o.AccTex);        // Mic / Belt / Nightstick / Vest
+            SafeSetComp(p, 9, o.ArmorDraw, o.ArmorTex);    // Body Armor / Vest
+            SafeSetComp(p, 10, o.DecalDraw, o.DecalTex);   // Rank / Patches / Name Tag
 
             if (o.HatDraw < 0) Function.Call(Hash.CLEAR_PED_PROP, p.Handle, 0);
             else SafeSetProp(p, 0, o.HatDraw, o.HatTex);
@@ -237,6 +215,8 @@ namespace BlueLineLSPDFR
             return new OutfitPreset
             {
                 Name = s.Name, Model = s.Model, IsFreemode = s.IsFreemode,
+                HeadDraw = s.HeadDraw, HeadTex = s.HeadTex,
+                HairDraw = s.HairDraw, HairTex = s.HairTex,
                 TopDraw = s.TopDraw, TopTex = s.TopTex,
                 LegsDraw = s.LegsDraw, LegsTex = s.LegsTex,
                 ArmorDraw = s.ArmorDraw, ArmorTex = s.ArmorTex,
@@ -254,11 +234,12 @@ namespace BlueLineLSPDFR
 
             string[] outfitNames = new string[OutfitPresets.Count];
             for (int i = 0; i < OutfitPresets.Count; i++) outfitNames[i] = OutfitPresets[i].Name;
-            NativeListItem<string> presetItem = new NativeListItem<string>("Officer Model", "LSPD, Female LSPD, Sheriff, SAHP, SWAT.", outfitNames);
+            NativeListItem<string> presetItem = new NativeListItem<string>("Officer Model", "LSPD, Female, Sheriff, SAHP, FIB, SWAT.", outfitNames);
             presetItem.Activated += (s, e) => ApplyPresetToPlayer(OutfitPresets[presetItem.SelectedIndex]);
             menu.Add(presetItem);
 
-            // Total Cop Overhaul component cyclers (works on both built-in cops & freemode!)
+            AddCopGearCycler(menu, "Face / Head", () => CurrentOutfit.HeadDraw, v => CurrentOutfit.HeadDraw = v, () => CurrentOutfit.HeadTex, v => CurrentOutfit.HeadTex = v);
+            AddCopGearCycler(menu, "Hair Style", () => CurrentOutfit.HairDraw, v => CurrentOutfit.HairDraw = v, () => CurrentOutfit.HairTex, v => CurrentOutfit.HairTex = v);
             AddCopGearCycler(menu, "Shirt / Sleeves", () => CurrentOutfit.TopDraw, v => CurrentOutfit.TopDraw = v, () => CurrentOutfit.TopTex, v => CurrentOutfit.TopTex = v);
             AddCopGearCycler(menu, "Vest / Gear / Mic", () => CurrentOutfit.AccDraw, v => CurrentOutfit.AccDraw = v, () => CurrentOutfit.AccTex, v => CurrentOutfit.AccTex = v);
             AddCopGearCycler(menu, "Body Armor / Task", () => CurrentOutfit.ArmorDraw, v => CurrentOutfit.ArmorDraw = v, () => CurrentOutfit.ArmorTex, v => CurrentOutfit.ArmorTex = v);
