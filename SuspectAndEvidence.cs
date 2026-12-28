@@ -25,10 +25,12 @@ namespace BlueLineLSPDFR
 
         private static int _officerAnimEndMs = 0;
 
-        public static bool IsCuffed(Ped p)
-        {
-            return p != null && p.Exists() && CuffedPeds.Contains(p.Handle);
-        }
+        // First Aid Kit treatment state
+        private static Ped _treatingPed = null;
+        private static Prop _groundMedkit = null;
+        private static int _treatDoneAtMs = 0;
+
+        public static bool IsCuffed(Ped p) { return p != null && p.Exists() && CuffedPeds.Contains(p.Handle); }
 
         private static bool LoadAnimDict(string dict, int maxWaitMs = 400)
         {
@@ -58,7 +60,8 @@ namespace BlueLineLSPDFR
         {
             Ped player = Game.Player.Character;
             Ped[] peds = World.GetNearbyPeds(player.Position, radius);
-            Ped best = null; float bestDist = radius;
+            Ped best = null;
+            float bestDist = radius;
             foreach (Ped p in peds)
             {
                 if (p == null || !p.Exists() || p == player) continue;
@@ -70,35 +73,109 @@ namespace BlueLineLSPDFR
             return best;
         }
 
+        public static Ped FindNearestWoundedCivilian(float radius = 3.5f)
+        {
+            Ped player = Game.Player.Character;
+            Ped[] peds = World.GetNearbyPeds(player.Position, radius);
+            Ped best = null;
+            float bestDist = radius;
+            foreach (Ped p in peds)
+            {
+                if (p == null || !p.Exists() || p == player) continue;
+                if (PartnerAndBackup.PartnerPed != null && p == PartnerAndBackup.PartnerPed) continue;
+                if (p.IsDead || p.Health < p.MaxHealth)
+                {
+                    float d = p.Position.DistanceTo(player.Position);
+                    if (d < bestDist) { bestDist = d; best = p; }
+                }
+            }
+            return best;
+        }
+
+        public static void TreatCivilianWithFirstAid(Ped patient)
+        {
+            if (patient == null || !patient.Exists()) { PoliceData.Notify("~y~No hurt/downed civilian nearby."); return; }
+            if (!DutyAndTrunk.HoldingFirstAidKit) { PoliceData.Notify("~y~Grab a First Aid Kit from Armory or your cruiser trunk first!"); return; }
+
+            Ped player = Game.Player.Character;
+            DutyAndTrunk.DropHeldMedkitProp();
+            DutyAndTrunk.HoldingFirstAidKit = false;
+
+            // Place medkit on ground next to patient while officer kneels to treat!
+            Model m = new Model("prop_ld_health_pack");
+            m.Request(400);
+            if (m.IsValid)
+                _groundMedkit = World.CreateProp(m, patient.Position + player.RightVector * 0.45f, false, false);
+
+            Function.Call(Hash.TASK_TURN_PED_TO_FACE_ENTITY, player.Handle, patient.Handle, 600);
+            if (LoadAnimDict("amb@medic@standing@kneel@base", 350))
+            {
+                Function.Call(Hash.TASK_PLAY_ANIM, player.Handle, "amb@medic@standing@kneel@base", "base",
+                    8.0f, -8.0f, 3600, 1, 0f, false, false, false);
+            }
+
+            _treatingPed = patient;
+            _treatDoneAtMs = Game.GameTime + 3500;
+            PoliceData.Subtitle("~g~[First Aid]~w~ Applying bandages & treating civilian...", 3500);
+        }
+
         public static void TickSlow()
         {
             int now = Game.GameTime;
 
+            // Finish First Aid treatment animation & heal/revive civilian!
+            if (_treatingPed != null && now >= _treatDoneAtMs)
+            {
+                Ped pat = _treatingPed;
+                _treatingPed = null;
+                if (_groundMedkit != null && _groundMedkit.Exists()) _groundMedkit.Delete();
+                _groundMedkit = null;
+
+                if (!Game.Player.Character.IsDead)
+                    Function.Call(Hash.CLEAR_PED_TASKS, Game.Player.Character.Handle);
+
+                if (pat.Exists())
+                {
+                    if (pat.IsDead) pat.Resurrect();
+                    pat.Health = pat.MaxHealth;
+                    Function.Call(Hash.CLEAR_PED_BLOOD_DAMAGE, pat.Handle);
+                    pat.BlockPermanentEvents = false;
+                    pat.Task.Wander();
+                    PoliceData.PlayRadioAck();
+                    PoliceData.Notify("~g~[First Aid]~w~ Civilian stabilized & fully healed!");
+                }
+            }
+
             if (_pendingCuffPed != null && now >= _pendingCuffEndMs)
             {
-                Ped p = _pendingCuffPed; _pendingCuffPed = null;
+                Ped p = _pendingCuffPed;
+                _pendingCuffPed = null;
                 if (p.Exists() && !p.IsDead)
                 {
                     CuffedPeds.Add(p.Handle);
                     Function.Call(Hash.SET_ENABLE_HANDCUFFS, p.Handle, true);
                     if (LoadAnimDict("mp_arresting", 300))
                         Function.Call(Hash.TASK_PLAY_ANIM, p.Handle, "mp_arresting", "idle", 8.0f, -8.0f, -1, 49, 0f, false, false, false);
-                    PoliceData.Notify("~g~Suspect in Custody:~w~ " + PoliceData.GetOrCreatePedRecord(p).FullName);
+                    PedRecord rec = PoliceData.GetOrCreatePedRecord(p);
+                    PoliceData.Notify("~g~Suspect in Custody:~w~ " + rec.FullName);
                 }
-                if (!Game.Player.Character.IsDead) Function.Call(Hash.CLEAR_PED_TASKS, Game.Player.Character.Handle);
+                if (!Game.Player.Character.IsDead)
+                    Function.Call(Hash.CLEAR_PED_TASKS, Game.Player.Character.Handle);
             }
 
             if (_officerAnimEndMs > 0 && now >= _officerAnimEndMs)
             {
                 _officerAnimEndMs = 0;
-                if (_pendingCuffPed == null && !Game.Player.Character.IsDead && !Game.Player.Character.IsInVehicle())
+                if (_pendingCuffPed == null && _treatingPed == null && !Game.Player.Character.IsDead && !Game.Player.Character.IsInVehicle())
                     Function.Call(Hash.CLEAR_PED_TASKS, Game.Player.Character.Handle);
             }
 
             if (_loadingPed != null && _loadingCruiser != null)
             {
                 if (!_loadingPed.Exists() || !_loadingCruiser.Exists() || _loadingPed.IsDead)
-                { _loadingPed = null; _loadingCruiser = null; }
+                {
+                    _loadingPed = null; _loadingCruiser = null;
+                }
                 else if (_loadingPed.IsInVehicle(_loadingCruiser))
                 {
                     Function.Call(Hash.SET_VEHICLE_DOOR_SHUT, _loadingCruiser.Handle, _loadingDoorIndex, false);
@@ -116,32 +193,23 @@ namespace BlueLineLSPDFR
 
             if (EscortedPed != null)
             {
-                if (!EscortedPed.Exists() || EscortedPed.IsDead || !IsCuffed(EscortedPed)) EscortedPed = null;
+                if (!EscortedPed.Exists() || EscortedPed.IsDead || !IsCuffed(EscortedPed))
+                {
+                    EscortedPed = null;
+                }
                 else
                 {
                     Ped player = Game.Player.Character;
-                    if (player.IsInVehicle()) EscortedPed = null;
+                    if (player.IsInVehicle())
+                    {
+                        EscortedPed = null;
+                    }
                     else
                     {
                         Vector3 followSpot = player.Position - player.ForwardVector * 1.15f + player.RightVector * 0.45f;
                         if (EscortedPed.Position.DistanceTo(followSpot) > 1.35f)
-                            Function.Call(Hash.TASK_FOLLOW_TO_OFFSET_OF_ENTITY, EscortedPed.Handle, player.Handle,
-                                0.45f, -1.15f, 0f, 1.4f, -1, 0.8f, true);
+                            Function.Call(Hash.TASK_FOLLOW_TO_OFFSET_OF_ENTITY, EscortedPed.Handle, player.Handle, 0.45f, -1.15f, 0f, 1.4f, -1, 0.8f, true);
                     }
-                }
-            }
-
-            if (PoliceData.OnDuty)
-            {
-                Ped player = Game.Player.Character;
-                StationLocation nearest = DutyAndTrunk.GetNearestStation(player.Position);
-                if (nearest != null && player.Position.DistanceTo(nearest.Position) < 12f)
-                {
-                    Vehicle cruiser = DutyAndTrunk.GetPlayerPatrolVehicle();
-                    if (cruiser != null && cruiser.Exists())
-                        foreach (Ped occ in cruiser.Occupants)
-                            if (occ != null && occ.Exists() && IsCuffed(occ)) BookSuspectIntoJail(occ);
-                    if (EscortedPed != null && EscortedPed.Exists()) BookSuspectIntoJail(EscortedPed);
                 }
             }
         }
@@ -184,7 +252,10 @@ namespace BlueLineLSPDFR
                 Function.Call(Hash.TASK_PLAY_ANIM, p.Handle, "random@arrests@busted", "idle_a", 8.0f, -8.0f, -1, 1, 0f, false, false, false);
                 PoliceData.Subtitle("~b~Officer:~w~ Get down on your knees! Hands behind your head!");
             }
-            else Function.Call(Hash.TASK_HANDS_UP, p.Handle, 30000, Game.Player.Character.Handle, -1, false);
+            else
+            {
+                Function.Call(Hash.TASK_HANDS_UP, p.Handle, 30000, Game.Player.Character.Handle, -1, false);
+            }
         }
 
         public static void AskForPedID(Ped p)
@@ -232,12 +303,16 @@ namespace BlueLineLSPDFR
             {
                 player.Position = p.Position - p.ForwardVector * 0.72f;
                 player.Heading = p.Heading;
+
                 Function.Call(Hash.CLEAR_PED_TASKS_IMMEDIATELY, p.Handle);
                 Function.Call(Hash.CLEAR_PED_TASKS_IMMEDIATELY, player.Handle);
+
                 Function.Call(Hash.TASK_PLAY_ANIM, p.Handle, "mp_arrest_paired", "crook_p2_back_right", 8.0f, -8.0f, 3200, 0, 0f, false, false, false);
                 Function.Call(Hash.TASK_PLAY_ANIM, player.Handle, "mp_arrest_paired", "cop_p2_back_right", 8.0f, -8.0f, 3200, 0, 0f, false, false, false);
-                _pendingCuffPed = p; _pendingCuffEndMs = Game.GameTime + 3050;
-                PoliceData.Subtitle("~b~Officer:~w~ Hands behind your back, you're under arrest.");
+
+                _pendingCuffPed = p;
+                _pendingCuffEndMs = Game.GameTime + 3050;
+                PoliceData.Subtitle("~b~Officer:~w~ Put your hands behind your back, you're under arrest.");
             }
             else
             {
@@ -251,7 +326,7 @@ namespace BlueLineLSPDFR
 
         public static void ToggleEscort(Ped p)
         {
-            if (p == null || !p.Exists() || !IsCuffed(p)) { PoliceData.Notify("~y~Handcuff suspect first."); return; }
+            if (p == null || !p.Exists() || !IsCuffed(p)) { PoliceData.Notify("~y~Handcuff the suspect first."); return; }
             if (EscortedPed == p)
             {
                 EscortedPed = null;
@@ -260,12 +335,16 @@ namespace BlueLineLSPDFR
                     Function.Call(Hash.TASK_PLAY_ANIM, p.Handle, "mp_arresting", "idle", 8.0f, -8.0f, -1, 49, 0f, false, false, false);
                 PoliceData.Notify("~y~Stopped escorting suspect.");
             }
-            else { EscortedPed = p; PoliceData.Notify("~b~Escorting suspect.~w~ Walk to cruiser or station."); }
+            else
+            {
+                EscortedPed = p;
+                PoliceData.Notify("~b~Escorting suspect.~w~ Walk to cruiser or Yellow Cell Indicator.");
+            }
         }
 
         public static void PutInCruiser(Ped p)
         {
-            if (p == null || !p.Exists() || !IsCuffed(p)) { PoliceData.Notify("~y~Handcuff suspect first."); return; }
+            if (p == null || !p.Exists() || !IsCuffed(p)) { PoliceData.Notify("~y~Handcuff the suspect first."); return; }
             Vehicle cruiser = DutyAndTrunk.GetPlayerPatrolVehicle();
             if (cruiser == null || !cruiser.Exists()) { PoliceData.Notify("~y~No patrol vehicle nearby."); return; }
             EscortedPed = null;
@@ -280,16 +359,18 @@ namespace BlueLineLSPDFR
             if (!Game.Player.Character.IsInVehicle())
                 Function.Call(Hash.TASK_TURN_PED_TO_FACE_ENTITY, Game.Player.Character.Handle, cruiser.Handle, 1500);
 
-            _loadingPed = p; _loadingCruiser = cruiser; _loadingSeat = seat; _loadingDoorIndex = doorIndex;
-            _loadingTimeoutMs = Game.GameTime + 10000;
-            PoliceData.Subtitle("~b~Officer:~w~ Watch your head, step inside.");
+            _loadingPed = p; _loadingCruiser = cruiser; _loadingSeat = seat;
+            _loadingDoorIndex = doorIndex; _loadingTimeoutMs = Game.GameTime + 10000;
+            PoliceData.Subtitle("~b~Officer:~w~ Watch your head, step inside the back seat.");
         }
 
         public static void SearchPed(Ped p)
         {
             if (p == null || !p.Exists()) return;
             PedRecord rec = PoliceData.GetOrCreatePedRecord(p);
-            PoliceData.LastInspectedPed = rec; rec.Searched = true;
+            PoliceData.LastInspectedPed = rec;
+            rec.Searched = true;
+
             Ped player = Game.Player.Character;
             if (!player.IsInVehicle())
             {
@@ -300,10 +381,12 @@ namespace BlueLineLSPDFR
                     _officerAnimEndMs = Game.GameTime + 2300;
                 }
             }
+
             PoliceData.Notify("~b~[Pat-Down]~w~ Searching " + rec.FullName + "...");
             foreach (EvidenceItem item in rec.FoundItems)
             {
-                PoliceData.Notify((item.IsIllegal ? "~r~[CONTRABAND]~w~ " : "~g~[Item]~w~ ") + item.Name + " (" + item.FoundLocation + ")");
+                string tag = item.IsIllegal ? "~r~[CONTRABAND]~w~ " : "~g~[Item]~w~ ";
+                PoliceData.Notify(tag + item.Name + " (" + item.FoundLocation + ")");
                 if ((item.IsIllegal || item.IsNarcotic) && !PoliceData.TrunkEvidenceLocker.Contains(item))
                     PoliceData.TrunkEvidenceLocker.Add(item);
             }
@@ -311,9 +394,11 @@ namespace BlueLineLSPDFR
 
         public static void SearchVehicle(Vehicle v)
         {
-            if (v == null || !v.Exists()) { PoliceData.Notify("~y~No vehicle nearby to search."); return; }
+            if (v == null || !v.Exists()) { PoliceData.Notify("~y~No vehicle nearby."); return; }
             VehicleRecord vrec = PoliceData.GetOrCreateVehicleRecord(v);
-            PoliceData.LastInspectedVehicle = vrec; vrec.Searched = true;
+            PoliceData.LastInspectedVehicle = vrec;
+            vrec.Searched = true;
+
             Ped player = Game.Player.Character;
             if (!player.IsInVehicle() && LoadAnimDict("mini@repair", 300))
             {
@@ -321,11 +406,13 @@ namespace BlueLineLSPDFR
                 Function.Call(Hash.TASK_PLAY_ANIM, player.Handle, "mini@repair", "fixing_a_ped", 8.0f, -8.0f, 2000, 48, 0f, false, false, false);
                 _officerAnimEndMs = Game.GameTime + 2100;
             }
-            PoliceData.Notify("~b~[Vehicle Search]~w~ " + vrec.ModelName + " [" + vrec.Plate + "]...");
-            if (vrec.FoundItems.Count == 0) { PoliceData.Notify("~g~Vehicle clear.~w~ Nothing found."); return; }
+
+            PoliceData.Notify("~b~[Vehicle Search]~w~ Searching " + vrec.ModelName + " [" + vrec.Plate + "]...");
+            if (vrec.FoundItems.Count == 0) { PoliceData.Notify("~g~Vehicle clear."); return; }
             foreach (EvidenceItem item in vrec.FoundItems)
             {
-                PoliceData.Notify((item.IsIllegal ? "~r~[CONTRABAND]~w~ " : "~g~[Item]~w~ ") + item.Name + " (" + item.FoundLocation + ")");
+                string tag = item.IsIllegal ? "~r~[CONTRABAND]~w~ " : "~g~[Item]~w~ ";
+                PoliceData.Notify(tag + item.Name + " (" + item.FoundLocation + ")");
                 if ((item.IsIllegal || item.IsNarcotic) && !PoliceData.TrunkEvidenceLocker.Contains(item))
                     PoliceData.TrunkEvidenceLocker.Add(item);
             }
@@ -338,7 +425,8 @@ namespace BlueLineLSPDFR
             {
                 if (item.IsNarcotic && !item.FieldTested)
                 {
-                    item.FieldTested = true; tested++;
+                    item.FieldTested = true;
+                    tested++;
                     string result = item.ActualSubstance == NarcoticType.Prescription
                         ? "~g~Negative (Valid Prescription)"
                         : "~r~POSITIVE for " + item.ActualSubstance.ToString().ToUpper();
@@ -354,39 +442,49 @@ namespace BlueLineLSPDFR
             PedRecord rec = PoliceData.GetOrCreatePedRecord(p);
             CuffedPeds.Remove(p.Handle);
             if (EscortedPed == p) EscortedPed = null;
-
-            bool hasReport = false;
-            foreach (CaseReport r in PoliceData.Reports)
-                if (r.SubjectName == rec.FullName && r.Outcome == ReportOutcome.Arrest) { hasReport = true; break; }
-
-            if (!hasReport)
+            PoliceData.FileReport(new CaseReport
             {
-                List<ChargeDef> autoCharges = new List<ChargeDef>();
-                autoCharges.Add(PoliceData.PenalCode[18]);
-                if (rec.License != LicenseStatus.Valid) autoCharges.Add(PoliceData.PenalCode[3]);
-                PoliceData.FileReport(new CaseReport
-                {
-                    OfficerName = PoliceData.OfficerName, SubjectName = rec.FullName, SubjectDOB = rec.DOB,
-                    Location = PoliceData.GetStreetName(p.Position), Outcome = ReportOutcome.Arrest,
-                    Charges = autoCharges, Narrative = "Subject booked into county jail by " + PoliceData.OfficerName + "."
-                });
-            }
+                OfficerName = PoliceData.OfficerName,
+                SubjectName = rec.FullName,
+                SubjectDOB = rec.DOB,
+                Location = PoliceData.GetStreetName(p.Position),
+                Outcome = ReportOutcome.Arrest,
+                Charges = new List<ChargeDef> { PoliceData.PenalCode[15] },
+                Narrative = "Subject booked via transport."
+            });
             PlayRadioAnim();
             p.Delete();
-            PoliceData.Notify("~g~[JAIL BOOKING]~w~ " + rec.FullName + " booked & synced to Court Docket.");
+            PoliceData.Notify("~g~[JAIL BOOKING]~w~ " + rec.FullName + " booked.");
         }
 
         public static NativeMenu BuildMenu(ObjectPool pool)
         {
-            NativeMenu menu = new NativeMenu("Suspect & Evidence", "Policing, DUI & Animations");
+            NativeMenu menu = new NativeMenu("Suspect & Evidence", "Policing & Medical");
             pool.Add(menu);
 
+            NativeItem treatItem = new NativeItem("~g~First Aid: Treat Wounded Civilian", "Kneel & heal/revive w/ held First Aid Kit.");
+            treatItem.Activated += (s, e) =>
+            {
+                Ped pat = FindNearestWoundedCivilian(4.0f);
+                if (pat != null) { menu.Visible = false; TreatCivilianWithFirstAid(pat); }
+                else PoliceData.Notify("~y~No injured/downed civilian within 4m.");
+            };
+            menu.Add(treatItem);
+
             NativeItem stopItem = new NativeItem("Stop Ped / Hands Up", "Freeze nearest ped.");
-            stopItem.Activated += (s, e) => { Ped t = FindNearestInteractablePed(8f); if (t != null) StopPed(t); else PoliceData.Notify("~y~No ped nearby."); };
+            stopItem.Activated += (s, e) =>
+            {
+                Ped t = FindNearestInteractablePed(8f);
+                if (t != null) StopPed(t); else PoliceData.Notify("~y~No ped nearby.");
+            };
             menu.Add(stopItem);
 
-            NativeItem askIdItem = new NativeItem("Ask for ID (Photo Card)", "Live mugshot License card.");
-            askIdItem.Activated += (s, e) => { Ped t = FindNearestInteractablePed(5f); if (t != null) AskForPedID(t); else PoliceData.Notify("~y~Stand closer."); };
+            NativeItem askIdItem = new NativeItem("Ask for ID (Photo Card)", "Shows live mugshot License card.");
+            askIdItem.Activated += (s, e) =>
+            {
+                Ped t = FindNearestInteractablePed(5f);
+                if (t != null) AskForPedID(t); else PoliceData.Notify("~y~Stand closer to suspect.");
+            };
             menu.Add(askIdItem);
 
             NativeItem breathItem = new NativeItem("DUI Breathalyzer (Animated)", "Digital BAC% test on nearest ped.");
@@ -408,23 +506,23 @@ namespace BlueLineLSPDFR
             menu.Add(swabItem);
 
             NativeItem kneelItem = new NativeItem("Order Suspect to Kneel", "Hands behind head on knees.");
-            kneelItem.Activated += (s, e) => { Ped t = FindNearestInteractablePed(6f); if (t != null) KneelSuspect(t); else PoliceData.Notify("~y~No ped nearby."); };
+            kneelItem.Activated += (s, e) => { Ped t = FindNearestInteractablePed(6f); if (t != null) KneelSuspect(t); };
             menu.Add(kneelItem);
 
             NativeItem cuffItem = new NativeItem("Handcuff / Uncuff (Animated)", "Full paired cuffing animation.");
-            cuffItem.Activated += (s, e) => { Ped t = FindNearestInteractablePed(4.5f); if (t != null) ToggleCuffPed(t); else PoliceData.Notify("~y~Stand closer."); };
+            cuffItem.Activated += (s, e) => { Ped t = FindNearestInteractablePed(4.5f); if (t != null) ToggleCuffPed(t); };
             menu.Add(cuffItem);
 
             NativeItem escortItem = new NativeItem("Grab / Release Escort", "Walk cuffed suspect beside you.");
             escortItem.Activated += (s, e) => { Ped t = EscortedPed != null ? EscortedPed : FindNearestInteractablePed(4.5f); if (t != null) ToggleEscort(t); };
             menu.Add(escortItem);
 
-            NativeItem seatItem = new NativeItem("Load into Cruiser (Animated)", "Opens door, walks in & closes.");
+            NativeItem seatItem = new NativeItem("Load into Cruiser (Animated)", "Opens door, walks in & closes door.");
             seatItem.Activated += (s, e) => { Ped t = EscortedPed != null ? EscortedPed : FindNearestInteractablePed(5.5f); if (t != null) PutInCruiser(t); };
             menu.Add(seatItem);
 
-            NativeItem searchPedItem = new NativeItem("Pat-Down / Search (Animated)", "Searches pockets & logs items.");
-            searchPedItem.Activated += (s, e) => { Ped t = FindNearestInteractablePed(4.5f); if (t != null) SearchPed(t); else PoliceData.Notify("~y~No suspect nearby."); };
+            NativeItem searchPedItem = new NativeItem("Pat-Down / Search (Animated)", "Searches pockets & logs contraband.");
+            searchPedItem.Activated += (s, e) => { Ped t = FindNearestInteractablePed(4.5f); if (t != null) SearchPed(t); };
             menu.Add(searchPedItem);
 
             NativeItem partnerSearchItem = new NativeItem("Partner: Search Suspect", "Officer searches & logs items.");
@@ -441,18 +539,9 @@ namespace BlueLineLSPDFR
             };
             menu.Add(searchVehItem);
 
-            NativeItem fieldTestItem = new NativeItem("Narcotics Field Test Kit", "Test seized items for drugs.");
+            NativeItem fieldTestItem = new NativeItem("Narcotics Field Test Kit", "Test seized items for Fentanyl/Meth.");
             fieldTestItem.Activated += (s, e) => FieldTestEvidence();
             menu.Add(fieldTestItem);
-
-            NativeItem bookItem = new NativeItem("Book Suspect at Station", "Finalize jail booking.");
-            bookItem.Activated += (s, e) =>
-            {
-                Ped t = EscortedPed != null ? EscortedPed : FindNearestInteractablePed(6f);
-                if (t != null && IsCuffed(t)) BookSuspectIntoJail(t);
-                else PoliceData.Notify("~y~No cuffed suspect ready to book.");
-            };
-            menu.Add(bookItem);
 
             return menu;
         }
