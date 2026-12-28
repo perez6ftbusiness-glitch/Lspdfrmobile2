@@ -32,6 +32,13 @@ namespace BlueLineLSPDFR
         public static readonly UiColor BadgeBgRed = new UiColor(96, 22, 26, 235);
         public static readonly UiColor BadgeBgBlue = new UiColor(20, 56, 108, 235);
 
+        private const ulong HASH_REG_HEADSHOT_TRANS = 0x953563CE563143AF;
+        private const ulong HASH_REG_HEADSHOT = 0x4462658788425076;
+        private const ulong HASH_UNREG_HEADSHOT = 0x96B1361D9B24C2FF;
+        private const ulong HASH_IS_HEADSHOT_VALID = 0xA0A9668F158129A2;
+        private const ulong HASH_IS_HEADSHOT_READY = 0x7085228842B13A67;
+        private const ulong HASH_GET_HEADSHOT_TXD = 0xDB4EACD4AD0A5D6B;
+
         private static readonly Dictionary<int, int> _headshotHandles = new Dictionary<int, int>();
         private static readonly List<int> _headshotOrder = new List<int>();
 
@@ -60,11 +67,11 @@ namespace BlueLineLSPDFR
             int hsHandle = EnsureHeadshot(pedHandle);
             if (hsHandle <= 0) return null;
 
-            bool valid = Function.Call<bool>((Hash)0xA0A9668F1581BE5A, hsHandle); // IS_PEDHEADSHOT_VALID
-            bool ready = Function.Call<bool>((Hash)0x7085228842B13A67, hsHandle); // IS_PEDHEADSHOT_READY
+            bool valid = Function.Call<bool>((Hash)HASH_IS_HEADSHOT_VALID, hsHandle);
+            bool ready = Function.Call<bool>((Hash)HASH_IS_HEADSHOT_READY, hsHandle);
             if (!valid || !ready) return null;
 
-            return Function.Call<string>((Hash)0xDB4EACD4AD0A5D6B, hsHandle); // GET_PEDHEADSHOT_TXD_STRING
+            return Function.Call<string>((Hash)HASH_GET_HEADSHOT_TXD, hsHandle);
         }
 
         private static int EnsureHeadshot(int pedHandle)
@@ -72,7 +79,7 @@ namespace BlueLineLSPDFR
             int existing;
             if (_headshotHandles.TryGetValue(pedHandle, out existing))
             {
-                if (Function.Call<bool>((Hash)0xA0A9668F1581BE5A, existing))
+                if (Function.Call<bool>((Hash)HASH_IS_HEADSHOT_VALID, existing))
                     return existing;
                 _headshotHandles.Remove(pedHandle);
                 _headshotOrder.Remove(pedHandle);
@@ -80,7 +87,6 @@ namespace BlueLineLSPDFR
 
             if (!Function.Call<bool>(Hash.DOES_ENTITY_EXIST, pedHandle)) return 0;
 
-            // Keep up to 24 cached mugshots, evicting only the oldest
             if (_headshotOrder.Count >= 24)
             {
                 int oldest = _headshotOrder[0];
@@ -88,14 +94,14 @@ namespace BlueLineLSPDFR
                 int oldHs;
                 if (_headshotHandles.TryGetValue(oldest, out oldHs))
                 {
-                    if (Function.Call<bool>((Hash)0xA0A9668F1581BE5A, oldHs))
-                        Function.Call((Hash)0x96B1361D9B24C2FF, oldHs);
+                    if (Function.Call<bool>((Hash)HASH_IS_HEADSHOT_VALID, oldHs))
+                        Function.Call((Hash)HASH_UNREG_HEADSHOT, oldHs);
                     _headshotHandles.Remove(oldest);
                 }
             }
 
-            int hs = Function.Call<int>((Hash)0x953563CE56314331, pedHandle); // REGISTER_PEDHEADSHOT_TRANSPARENT
-            if (hs <= 0) hs = Function.Call<int>((Hash)0x4462658788425076, pedHandle); // REGISTER_PEDHEADSHOT fallback
+            int hs = Function.Call<int>((Hash)HASH_REG_HEADSHOT_TRANS, pedHandle);
+            if (hs <= 0) hs = Function.Call<int>((Hash)HASH_REG_HEADSHOT, pedHandle);
 
             if (hs > 0)
             {
@@ -109,8 +115,8 @@ namespace BlueLineLSPDFR
         {
             foreach (KeyValuePair<int, int> kv in _headshotHandles)
             {
-                if (Function.Call<bool>((Hash)0xA0A9668F1581BE5A, kv.Value))
-                    Function.Call((Hash)0x96B1361D9B24C2FF, kv.Value);
+                if (Function.Call<bool>((Hash)HASH_IS_HEADSHOT_VALID, kv.Value))
+                    Function.Call((Hash)HASH_UNREG_HEADSHOT, kv.Value);
             }
             _headshotHandles.Clear();
             _headshotOrder.Clear();
