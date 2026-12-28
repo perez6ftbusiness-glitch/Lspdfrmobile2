@@ -13,15 +13,13 @@ namespace BlueLineLSPDFR
         public string Name;
         public PedHash Model;
         public bool IsFreemode;
-        public int TopDraw, TopTex;
-        public int UnderDraw, UnderTex;
-        public int LegsDraw, LegsTex;
-        public int ShoesDraw, ShoesTex;
-        public int ArmorDraw, ArmorTex;
-        public int AccDraw, AccTex;
-        public int DecalDraw, DecalTex;
-        public int HatDraw, HatTex;
-        public int GlassesDraw, GlassesTex;
+        public int TopDraw, TopTex;     // Built-in cop: Comp 3 (Shirt/Sleeves)
+        public int LegsDraw, LegsTex;   // Built-in cop: Comp 4 (Pants)
+        public int AccDraw, AccTex;     // Built-in cop: Comp 8 (Mic/Nightstick/Belt)
+        public int ArmorDraw, ArmorTex; // Built-in cop: Comp 9 (Vest/Armor)
+        public int DecalDraw, DecalTex; // Built-in cop: Comp 10 (Rank/Name Tag)
+        public int HatDraw, HatTex;     // Prop 0 (Cap / Campaign Hat)
+        public int GlassesDraw, GlassesTex; // Prop 1 (Sunglasses / Shades on Head)
     }
 
     public class FleetPreset
@@ -35,11 +33,16 @@ namespace BlueLineLSPDFR
     {
         public static OutfitPreset CurrentOutfit = new OutfitPreset
         {
-            Name = "Built-in LSPD Officer",
+            Name = "LSPD Male (Total Cop Overhaul)",
             Model = PedHash.Cop01SMY,
             IsFreemode = false,
-            HatDraw = -1,
-            GlassesDraw = -1
+            TopDraw = 0, TopTex = 0,
+            LegsDraw = 0, LegsTex = 0,
+            AccDraw = 0, AccTex = 0,
+            ArmorDraw = 0, ArmorTex = 0,
+            DecalDraw = 0, DecalTex = 0,
+            HatDraw = -1, HatTex = 0,
+            GlassesDraw = -1, GlassesTex = 0
         };
 
         public static FleetPreset CurrentFleet = new FleetPreset
@@ -49,15 +52,11 @@ namespace BlueLineLSPDFR
             AllExtrasOn = true
         };
 
-        // ONLY your 4 circled add-on patrol cars!
         public static readonly string[] LspdPatrolPool = { "polnscout", "polnscout3" };
         public static readonly string[] BcsoPatrolPool = { "bcsoalamo", "bcsostanier" };
         public static readonly List<string> ValidAddOnCars = new List<string>
         {
-            "polnscout",
-            "polnscout3",
-            "bcsoalamo",
-            "bcsostanier"
+            "polnscout", "polnscout3", "bcsoalamo", "bcsostanier"
         };
 
         public static bool UseAddOnsForAi = true;
@@ -65,23 +64,15 @@ namespace BlueLineLSPDFR
 
         public static readonly List<OutfitPreset> OutfitPresets = new List<OutfitPreset>
         {
-            new OutfitPreset { Name = "Built-in LSPD Officer", Model = PedHash.Cop01SMY, IsFreemode = false, HatDraw = -1, GlassesDraw = -1 },
-            new OutfitPreset { Name = "Built-in BCSO Deputy", Model = PedHash.Sheriff01SMY, IsFreemode = false, HatDraw = -1, GlassesDraw = -1 },
-            new OutfitPreset { Name = "Built-in SAHP Trooper", Model = PedHash.Hwaycop01SMY, IsFreemode = false, HatDraw = -1, GlassesDraw = -1 },
-            new OutfitPreset { Name = "Built-in SWAT Operator", Model = PedHash.Swat01SMY, IsFreemode = false, HatDraw = -1, GlassesDraw = -1 },
+            new OutfitPreset { Name = "LSPD Male (Total Cop Overhaul)", Model = PedHash.Cop01SMY, IsFreemode = false, HatDraw = -1, GlassesDraw = -1 },
+            new OutfitPreset { Name = "LSPD Female (Total Cop Overhaul)", Model = PedHash.Cop01SFY, IsFreemode = false, HatDraw = -1, GlassesDraw = -1 },
+            new OutfitPreset { Name = "BCSO Sheriff Deputy", Model = PedHash.Sheriff01SMY, IsFreemode = false, HatDraw = -1, GlassesDraw = -1 },
+            new OutfitPreset { Name = "SAHP Highway Trooper", Model = PedHash.Hwaycop01SMY, IsFreemode = false, HatDraw = -1, GlassesDraw = -1 },
+            new OutfitPreset { Name = "SWAT Tactical Operator", Model = PedHash.Swat01SMY, IsFreemode = false, HatDraw = -1, GlassesDraw = -1 },
             new OutfitPreset
             {
                 Name = "Freemode Tactical (M)", Model = PedHash.FreemodeMale01, IsFreemode = true,
-                TopDraw = 55, TopTex = 0, UnderDraw = 58, UnderTex = 0, LegsDraw = 35, LegsTex = 0,
-                ShoesDraw = 25, ShoesTex = 0, ArmorDraw = 16, ArmorTex = 0, AccDraw = 0, AccTex = 0,
-                DecalDraw = 8, DecalTex = 0, HatDraw = 46, HatTex = 0, GlassesDraw = 5, GlassesTex = 0
-            },
-            new OutfitPreset
-            {
-                Name = "Freemode Female (F)", Model = PedHash.FreemodeFemale01, IsFreemode = true,
-                TopDraw = 48, TopTex = 0, UnderDraw = 35, UnderTex = 0, LegsDraw = 34, LegsTex = 0,
-                ShoesDraw = 25, ShoesTex = 0, ArmorDraw = 18, ArmorTex = 0, AccDraw = 0, AccTex = 0,
-                DecalDraw = 7, DecalTex = 0, HatDraw = 45, HatTex = 0, GlassesDraw = -1, GlassesTex = 0
+                TopDraw = 55, LegsDraw = 35, ArmorDraw = 16, DecalDraw = 8, HatDraw = 46, GlassesDraw = 5
             }
         };
 
@@ -141,16 +132,28 @@ namespace BlueLineLSPDFR
 
         public static void ApplyComponentsToPed(Ped p, OutfitPreset o)
         {
-            if (p == null || !p.Exists() || o == null || !o.IsFreemode) return;
-            SafeSetComp(p, 11, o.TopDraw, o.TopTex);
-            SafeSetComp(p, 8, o.UnderDraw, o.UnderTex);
-            SafeSetComp(p, 4, o.LegsDraw, o.LegsTex);
-            SafeSetComp(p, 6, o.ShoesDraw, o.ShoesTex);
-            SafeSetComp(p, 9, o.ArmorDraw, o.ArmorTex);
-            SafeSetComp(p, 7, o.AccDraw, o.AccTex);
-            SafeSetComp(p, 10, o.DecalDraw, o.DecalTex);
+            if (p == null || !p.Exists() || o == null) return;
+
+            if (o.IsFreemode)
+            {
+                SafeSetComp(p, 11, o.TopDraw, o.TopTex);
+                SafeSetComp(p, 4, o.LegsDraw, o.LegsTex);
+                SafeSetComp(p, 9, o.ArmorDraw, o.ArmorTex);
+                SafeSetComp(p, 10, o.DecalDraw, o.DecalTex);
+            }
+            else
+            {
+                // Built-in cop ped / Total Cop Overhaul component slots
+                SafeSetComp(p, 3, o.TopDraw, o.TopTex);     // Shirt / Sleeves
+                SafeSetComp(p, 4, o.LegsDraw, o.LegsTex);   // Pants
+                SafeSetComp(p, 8, o.AccDraw, o.AccTex);     // Mic / Belt / Nightstick / Vest
+                SafeSetComp(p, 9, o.ArmorDraw, o.ArmorTex); // Vest / Armor
+                SafeSetComp(p, 10, o.DecalDraw, o.DecalTex);// Rank / Patches / Name Tag
+            }
+
             if (o.HatDraw < 0) Function.Call(Hash.CLEAR_PED_PROP, p.Handle, 0);
             else SafeSetProp(p, 0, o.HatDraw, o.HatTex);
+
             if (o.GlassesDraw < 0) Function.Call(Hash.CLEAR_PED_PROP, p.Handle, 1);
             else SafeSetProp(p, 1, o.GlassesDraw, o.GlassesTex);
         }
@@ -170,12 +173,14 @@ namespace BlueLineLSPDFR
             int maxDraw = Function.Call<int>(Hash.GET_NUMBER_OF_PED_PROP_DRAWABLE_VARIATIONS, p.Handle, propId);
             if (maxDraw <= 0) return;
             int d = ((draw % maxDraw) + maxDraw) % maxDraw;
-            Function.Call(Hash.SET_PED_PROP_INDEX, p.Handle, propId, d, Math.Max(0, tex), true);
+            int maxTex = Function.Call<int>(Hash.GET_NUMBER_OF_PED_PROP_TEXTURE_VARIATIONS, p.Handle, propId, d);
+            int t = maxTex > 0 ? (((tex % maxTex) + maxTex) % maxTex) : 0;
+            Function.Call(Hash.SET_PED_PROP_INDEX, p.Handle, propId, d, t, true);
         }
 
         public static Ped SpawnStyledOfficer(Vector3 pos, float heading)
         {
-            return SpawnOfficerByModel(PedHash.Cop01SMY, pos, heading, WeaponHash.Unarmed);
+            return SpawnOfficerByModel(CurrentOutfit.Model, pos, heading, WeaponHash.Unarmed);
         }
 
         public static Ped SpawnOfficerByModel(PedHash hash, Vector3 pos, float heading, WeaponHash rifle = WeaponHash.Unarmed)
@@ -188,6 +193,7 @@ namespace BlueLineLSPDFR
             if (p != null && p.Exists())
             {
                 Function.Call(Hash.SET_PED_DEFAULT_COMPONENT_VARIATION, p.Handle);
+                if (hash == CurrentOutfit.Model) ApplyComponentsToPed(p, CurrentOutfit);
                 PoliceData.SetAsCop(p);
                 p.Armor = 100;
                 p.Weapons.Give(WeaponHash.CombatPistol, 150, false, true);
@@ -231,18 +237,55 @@ namespace BlueLineLSPDFR
             return new OutfitPreset
             {
                 Name = s.Name, Model = s.Model, IsFreemode = s.IsFreemode,
-                TopDraw = s.TopDraw, TopTex = s.TopTex, UnderDraw = s.UnderDraw, UnderTex = s.UnderTex,
-                LegsDraw = s.LegsDraw, LegsTex = s.LegsTex, ShoesDraw = s.ShoesDraw, ShoesTex = s.ShoesTex,
-                ArmorDraw = s.ArmorDraw, ArmorTex = s.ArmorTex, AccDraw = s.AccDraw, AccTex = s.AccTex,
-                DecalDraw = s.DecalDraw, DecalTex = s.DecalTex, HatDraw = s.HatDraw, HatTex = s.HatTex,
+                TopDraw = s.TopDraw, TopTex = s.TopTex,
+                LegsDraw = s.LegsDraw, LegsTex = s.LegsTex,
+                ArmorDraw = s.ArmorDraw, ArmorTex = s.ArmorTex,
+                AccDraw = s.AccDraw, AccTex = s.AccTex,
+                DecalDraw = s.DecalDraw, DecalTex = s.DecalTex,
+                HatDraw = s.HatDraw, HatTex = s.HatTex,
                 GlassesDraw = s.GlassesDraw, GlassesTex = s.GlassesTex
             };
         }
 
         public static NativeMenu BuildMenu(ObjectPool pool)
         {
-            NativeMenu menu = new NativeMenu("Wardrobe & Fleet", "Your 4 Patrol Cars & Uniforms");
+            NativeMenu menu = new NativeMenu("Wardrobe & Fleet", "Cop Gear & 4 Add-On Cars");
             pool.Add(menu);
+
+            string[] outfitNames = new string[OutfitPresets.Count];
+            for (int i = 0; i < OutfitPresets.Count; i++) outfitNames[i] = OutfitPresets[i].Name;
+            NativeListItem<string> presetItem = new NativeListItem<string>("Officer Model", "LSPD, Female LSPD, Sheriff, SAHP, SWAT.", outfitNames);
+            presetItem.Activated += (s, e) => ApplyPresetToPlayer(OutfitPresets[presetItem.SelectedIndex]);
+            menu.Add(presetItem);
+
+            // Total Cop Overhaul component cyclers (works on both built-in cops & freemode!)
+            AddCopGearCycler(menu, "Shirt / Sleeves", () => CurrentOutfit.TopDraw, v => CurrentOutfit.TopDraw = v, () => CurrentOutfit.TopTex, v => CurrentOutfit.TopTex = v);
+            AddCopGearCycler(menu, "Vest / Gear / Mic", () => CurrentOutfit.AccDraw, v => CurrentOutfit.AccDraw = v, () => CurrentOutfit.AccTex, v => CurrentOutfit.AccTex = v);
+            AddCopGearCycler(menu, "Body Armor / Task", () => CurrentOutfit.ArmorDraw, v => CurrentOutfit.ArmorDraw = v, () => CurrentOutfit.ArmorTex, v => CurrentOutfit.ArmorTex = v);
+            AddCopGearCycler(menu, "Rank / Patches / Tag", () => CurrentOutfit.DecalDraw, v => CurrentOutfit.DecalDraw = v, () => CurrentOutfit.DecalTex, v => CurrentOutfit.DecalTex = v);
+            AddCopGearCycler(menu, "Trousers / Pants", () => CurrentOutfit.LegsDraw, v => CurrentOutfit.LegsDraw = v, () => CurrentOutfit.LegsTex, v => CurrentOutfit.LegsTex = v);
+
+            NativeListItem<string> hatItem = new NativeListItem<string>("Police Hat / Cap", "Toggle cap or campaign hat.",
+                new string[] { "Next Hat (+)", "Next Texture", "Remove Hat" });
+            hatItem.Activated += (s, e) =>
+            {
+                if (hatItem.SelectedIndex == 0) CurrentOutfit.HatDraw++;
+                else if (hatItem.SelectedIndex == 1) CurrentOutfit.HatTex++;
+                else CurrentOutfit.HatDraw = -1;
+                ApplyComponentsToPed(Game.Player.Character, CurrentOutfit);
+            };
+            menu.Add(hatItem);
+
+            NativeListItem<string> glassItem = new NativeListItem<string>("Sunglasses / Shades", "Wear or put shades on head.",
+                new string[] { "Next Shades (+)", "Next Texture", "Remove Shades" });
+            glassItem.Activated += (s, e) =>
+            {
+                if (glassItem.SelectedIndex == 0) CurrentOutfit.GlassesDraw++;
+                else if (glassItem.SelectedIndex == 1) CurrentOutfit.GlassesTex++;
+                else CurrentOutfit.GlassesDraw = -1;
+                ApplyComponentsToPed(Game.Player.Character, CurrentOutfit);
+            };
+            menu.Add(glassItem);
 
             string[] fleetNames = new string[FleetPresets.Count];
             for (int i = 0; i < FleetPresets.Count; i++) fleetNames[i] = FleetPresets[i].Name;
@@ -285,13 +328,22 @@ namespace BlueLineLSPDFR
             };
             menu.Add(extrasItem);
 
-            string[] outfitNames = new string[OutfitPresets.Count];
-            for (int i = 0; i < OutfitPresets.Count; i++) outfitNames[i] = OutfitPresets[i].Name;
-            NativeListItem<string> presetItem = new NativeListItem<string>("Player Uniform", "Built-in LSPD/BCSO/SAHP/SWAT.", outfitNames);
-            presetItem.Activated += (s, e) => ApplyPresetToPlayer(OutfitPresets[presetItem.SelectedIndex]);
-            menu.Add(presetItem);
-
             return menu;
+        }
+
+        private static void AddCopGearCycler(NativeMenu menu, string label,
+            Func<int> getDraw, Action<int> setDraw, Func<int> getTex, Action<int> setTex)
+        {
+            NativeListItem<string> item = new NativeListItem<string>(label, "Cycle Total Cop Overhaul variations.",
+                new string[] { "Next Style (+)", "Prev Style (-)", "Next Color/Patch" });
+            item.Activated += (s, e) =>
+            {
+                if (item.SelectedIndex == 0) setDraw(getDraw() + 1);
+                else if (item.SelectedIndex == 1) setDraw(Math.Max(0, getDraw() - 1));
+                else setTex(getTex() + 1);
+                ApplyComponentsToPed(Game.Player.Character, CurrentOutfit);
+            };
+            menu.Add(item);
         }
     }
 }
