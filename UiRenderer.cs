@@ -47,6 +47,26 @@ namespace BlueLineLSPDFR
         private static PedRecord _docsPed = null;
         private static VehicleRecord _docsVeh = null;
 
+        private static bool _deviceVisible = false;
+        private static string _deviceTitle = "";
+        private static string _deviceSubject = "";
+        private static string _deviceReading = "";
+        private static string _deviceSub = "";
+        private static int _deviceLevel = 0;
+        private static int _deviceAnalyzeUntilMs = 0;
+        private static int _deviceExpireMs = 0;
+        private static bool _deviceBeepPlayed = false;
+
+        private static bool _dispVisible = false;
+        private static string _dispCode = "";
+        private static int _dispPriority = 2;
+        private static string _dispInc = "";
+        private static string _dispTitle = "";
+        private static string _dispLoc = "";
+        private static string _dispIntel = "";
+        private static int _dispStartMs = 0;
+        private static int _dispEndMs = 0;
+
         public static void ShowDocuments(PedRecord pedRec, VehicleRecord vehRec, int durationMs = 10000)
         {
             _docsPed = pedRec;
@@ -56,21 +76,43 @@ namespace BlueLineLSPDFR
             if (pedRec != null) EnsureHeadshot(pedRec.Handle);
         }
 
-        public static void HideDocuments()
+        public static void HideDocuments() { _docsVisible = false; }
+
+        public static void ShowLabDevice(string title, string subject, string reading, string subtitle, int level, int analyzeMs = 2600, int showAfterMs = 6000)
         {
-            _docsVisible = false;
+            _deviceVisible = true;
+            _deviceTitle = title;
+            _deviceSubject = subject;
+            _deviceReading = reading;
+            _deviceSub = subtitle;
+            _deviceLevel = level;
+            _deviceAnalyzeUntilMs = Game.GameTime + analyzeMs;
+            _deviceExpireMs = Game.GameTime + analyzeMs + showAfterMs;
+            _deviceBeepPlayed = false;
         }
+
+        public static void ShowDispatchCard(string tenCode, int priority, string incidentId, string title, string location, string intel, int timeoutMs = 28000)
+        {
+            _dispVisible = true;
+            _dispCode = tenCode;
+            _dispPriority = priority;
+            _dispInc = incidentId;
+            _dispTitle = title;
+            _dispLoc = location;
+            _dispIntel = intel;
+            _dispStartMs = Game.GameTime;
+            _dispEndMs = Game.GameTime + timeoutMs;
+        }
+
+        public static void HideDispatchCard() { _dispVisible = false; }
 
         public static string GetHeadshotTxd(int pedHandle)
         {
             if (pedHandle <= 0) return null;
             int hsHandle = EnsureHeadshot(pedHandle);
             if (hsHandle <= 0) return null;
-
-            bool valid = Function.Call<bool>((Hash)HASH_IS_HEADSHOT_VALID, hsHandle);
-            bool ready = Function.Call<bool>((Hash)HASH_IS_HEADSHOT_READY, hsHandle);
-            if (!valid || !ready) return null;
-
+            if (!Function.Call<bool>((Hash)HASH_IS_HEADSHOT_VALID, hsHandle)) return null;
+            if (!Function.Call<bool>((Hash)HASH_IS_HEADSHOT_READY, hsHandle)) return null;
             return Function.Call<string>((Hash)HASH_GET_HEADSHOT_TXD, hsHandle);
         }
 
@@ -79,12 +121,10 @@ namespace BlueLineLSPDFR
             int existing;
             if (_headshotHandles.TryGetValue(pedHandle, out existing))
             {
-                if (Function.Call<bool>((Hash)HASH_IS_HEADSHOT_VALID, existing))
-                    return existing;
+                if (Function.Call<bool>((Hash)HASH_IS_HEADSHOT_VALID, existing)) return existing;
                 _headshotHandles.Remove(pedHandle);
                 _headshotOrder.Remove(pedHandle);
             }
-
             if (!Function.Call<bool>(Hash.DOES_ENTITY_EXIST, pedHandle)) return 0;
 
             if (_headshotOrder.Count >= 24)
@@ -102,22 +142,15 @@ namespace BlueLineLSPDFR
 
             int hs = Function.Call<int>((Hash)HASH_REG_HEADSHOT_TRANS, pedHandle);
             if (hs <= 0) hs = Function.Call<int>((Hash)HASH_REG_HEADSHOT, pedHandle);
-
-            if (hs > 0)
-            {
-                _headshotHandles[pedHandle] = hs;
-                _headshotOrder.Add(pedHandle);
-            }
+            if (hs > 0) { _headshotHandles[pedHandle] = hs; _headshotOrder.Add(pedHandle); }
             return hs;
         }
 
         public static void ClearHeadshots()
         {
             foreach (KeyValuePair<int, int> kv in _headshotHandles)
-            {
                 if (Function.Call<bool>((Hash)HASH_IS_HEADSHOT_VALID, kv.Value))
                     Function.Call((Hash)HASH_UNREG_HEADSHOT, kv.Value);
-            }
             _headshotHandles.Clear();
             _headshotOrder.Clear();
         }
@@ -127,10 +160,7 @@ namespace BlueLineLSPDFR
             Card(left, top, w, h, new UiColor(28, 36, 52, 255), BorderDim);
             string txd = GetHeadshotTxd(pedHandle);
             if (!string.IsNullOrEmpty(txd))
-            {
-                Function.Call((Hash)0xE7FFAE5EBF23D890, txd, txd,
-                    left + w * 0.5f, top + h * 0.5f, w, h, 0f, 255, 255, 255, 255);
-            }
+                Function.Call((Hash)0xE7FFAE5EBF23D890, txd, txd, left + w * 0.5f, top + h * 0.5f, w, h, 0f, 255, 255, 255, 255);
             else
             {
                 bool exists = pedHandle > 0 && Function.Call<bool>(Hash.DOES_ENTITY_EXIST, pedHandle);
@@ -150,8 +180,7 @@ namespace BlueLineLSPDFR
 
         public static void Card(float left, float top, float w, float h, UiColor fill, UiColor border)
         {
-            float bx = 0.0014f;
-            float by = 0.0018f;
+            float bx = 0.0014f, by = 0.0018f;
             RectTopLeft(left - bx, top - by, w + bx * 2f, h + by * 2f, border);
             RectTopLeft(left, top, w, h, fill);
         }
@@ -163,10 +192,7 @@ namespace BlueLineLSPDFR
             Function.Call((Hash)0x07C837F9A01C34C9, scale, scale);
             Function.Call((Hash)0xBE6B23FFA53FB442, c.R, c.G, c.B, c.A);
             Function.Call((Hash)0x4E096588B13FFECA, justify);
-            if (wrapEnd > x && justify == 1)
-            {
-                Function.Call((Hash)0x63145D9C883A1A70, x, wrapEnd);
-            }
+            if (wrapEnd > x && justify == 1) Function.Call((Hash)0x63145D9C883A1A70, x, wrapEnd);
             Function.Call((Hash)0x25FBB336DF1804CB, "STRING");
             Function.Call((Hash)0x6C188BE134E074AA, text);
             Function.Call((Hash)0xCD015E5BB0D96A57, x, y);
@@ -184,18 +210,82 @@ namespace BlueLineLSPDFR
             return s.Length <= maxLen ? s : s.Substring(0, maxLen - 2) + "..";
         }
 
+        private static void DrawLabDevice()
+        {
+            if (!_deviceVisible) return;
+            int now = Game.GameTime;
+            if (now > _deviceExpireMs || VulcanMDT.IsVisible) { _deviceVisible = false; return; }
+
+            float w = 0.205f, h = 0.145f;
+            float left = 0.397f, top = 0.565f;
+            bool analyzing = now < _deviceAnalyzeUntilMs;
+
+            if (!analyzing && !_deviceBeepPlayed)
+            {
+                _deviceBeepPlayed = true;
+                PoliceData.PlayBreathalyzerBeep(_deviceLevel >= 2);
+            }
+
+            UiColor accent = analyzing ? AccentBlue : (_deviceLevel == 2 ? StatusRed : (_deviceLevel == 1 ? StatusAmber : StatusGreen));
+            Card(left, top, w, h, new UiColor(12, 17, 26, 245), accent);
+            RectTopLeft(left, top, w, 0.026f, new UiColor(20, 28, 42, 255));
+            Text(_deviceTitle, left + 0.008f, top + 0.004f, 0.21f, TextPrimary, 4, 1);
+            Text(Clip(_deviceSubject, 16), left + w - 0.008f, top + 0.006f, 0.18f, TextMuted, 0, 2);
+
+            // Digital LCD screen box
+            float lcdL = left + 0.010f, lcdT = top + 0.036f, lcdW = w - 0.020f, lcdH = 0.068f;
+            Card(lcdL, lcdT, lcdW, lcdH, new UiColor(8, 20, 24, 255), accent);
+
+            if (analyzing)
+            {
+                int dots = (now / 350) % 4;
+                Text("SAMPLING" + new string('.', dots), lcdL + lcdW * 0.5f, lcdT + 0.018f, 0.34f, AccentBlue, 4, 0);
+            }
+            else
+            {
+                Text(_deviceReading, lcdL + lcdW * 0.5f, lcdT + 0.012f, 0.44f, accent, 4, 0);
+            }
+
+            Text(analyzing ? "Hold steady — analyzing sample..." : _deviceSub,
+                left + w * 0.5f, top + 0.114f, 0.20f, analyzing ? TextMuted : accent, 4, 0);
+        }
+
+        private static void DrawDispatchCard()
+        {
+            if (!_dispVisible) return;
+            int now = Game.GameTime;
+            if (now >= _dispEndMs || VulcanMDT.IsVisible) { _dispVisible = false; return; }
+
+            float w = 0.310f, h = 0.132f;
+            float left = 0.345f, top = 0.098f;
+
+            UiColor prioCol = _dispPriority == 3 ? StatusRed : (_dispPriority == 2 ? StatusAmber : AccentBlue);
+            UiColor prioBg = _dispPriority == 3 ? BadgeBgRed : (_dispPriority == 2 ? BadgeBgAmber : BadgeBgBlue);
+
+            Card(left, top, w, h, new UiColor(11, 15, 24, 238), prioCol);
+            RectTopLeft(left, top, w, 0.028f, new UiColor(18, 24, 38, 255));
+            Badge("CODE " + _dispPriority, left + 0.006f, top + 0.004f, 0.052f, 0.020f, prioBg, prioCol);
+            Text(_dispCode + "  •  " + _dispInc, left + 0.064f, top + 0.005f, 0.20f, TextMuted, 4, 1);
+            Text("DISPATCH", left + w - 0.008f, top + 0.005f, 0.19f, prioCol, 4, 2);
+
+            Text(Clip(_dispTitle.ToUpper(), 32), left + 0.010f, top + 0.034f, 0.27f, TextPrimary, 4, 1);
+            Text(Clip(_dispLoc, 42), left + 0.010f, top + 0.062f, 0.20f, AccentBlue, 0, 1);
+            Text(Clip(_dispIntel, 84), left + 0.010f, top + 0.082f, 0.19f, TextMuted, 0, 1, left + w - 0.010f);
+
+            Text("ON FOOT: E / D-Pad Right  •  OR CALLOUTS MENU", left + w * 0.5f, top + 0.107f, 0.17f, TextPrimary, 4, 0);
+
+            // Shrinking timeout bar
+            float total = Math.Max(1f, _dispEndMs - _dispStartMs);
+            float frac = Math.Max(0f, Math.Min(1f, (_dispEndMs - now) / total));
+            RectTopLeft(left, top + h - 0.004f, w * frac, 0.004f, prioCol);
+        }
+
         public static void DrawActiveDocuments()
         {
             if (!_docsVisible) return;
-            if (Game.GameTime > _docsExpireMs || VulcanMDT.IsVisible)
-            {
-                _docsVisible = false;
-                return;
-            }
+            if (Game.GameTime > _docsExpireMs || VulcanMDT.IsVisible) { _docsVisible = false; return; }
 
-            float left = 0.425f;
-            float top = 0.135f;
-            float cardW = 0.245f;
+            float left = 0.425f, top = 0.135f, cardW = 0.245f;
 
             if (_docsPed != null)
             {
@@ -205,14 +295,12 @@ namespace BlueLineLSPDFR
                 RectTopLeft(left, top + 0.030f, cardW, 0.004f, new UiColor(218, 165, 32, 255));
                 Text("SAN ANDREAS", left + 0.008f, top + 0.005f, 0.23f, TextPrimary, 4, 1);
                 Text("DRIVER LICENSE", left + cardW - 0.008f, top + 0.007f, 0.18f, new UiColor(210, 228, 255, 255), 0, 2);
-
                 DrawPedMugshot(_docsPed.Handle, left + 0.008f, top + 0.042f, 0.068f, 0.112f);
 
                 float tx = left + 0.084f;
                 UiColor inkDark = new UiColor(18, 24, 38, 255);
                 UiColor inkMuted = new UiColor(72, 86, 110, 255);
                 UiColor inkRed = new UiColor(185, 28, 28, 255);
-
                 string dlNum = string.Format("DL  S{0:D7}", Math.Abs(_docsPed.FullName.GetHashCode() % 9000000) + 1000000);
                 Text(dlNum, tx, top + 0.040f, 0.22f, inkRed, 4, 1);
                 Text(_docsPed.FullName.ToUpper(), tx, top + 0.062f, 0.26f, inkDark, 4, 1);
@@ -223,7 +311,6 @@ namespace BlueLineLSPDFR
                 bool licOk = _docsPed.License == LicenseStatus.Valid;
                 Badge(_docsPed.License.ToString().ToUpper(), tx, top + 0.140f, 0.072f, 0.021f,
                     licOk ? BadgeBgGreen : BadgeBgRed, licOk ? StatusGreen : StatusRed);
-
                 if (_docsPed.HasWarrant)
                     Badge("WARRANT", tx + 0.078f, top + 0.140f, 0.068f, 0.021f, BadgeBgRed, StatusRed);
                 else if (_docsPed.OnProbation)
@@ -238,12 +325,10 @@ namespace BlueLineLSPDFR
                 Card(left, top, cardW, rH, new UiColor(246, 248, 250, 244), BorderDim);
                 RectTopLeft(left, top, cardW, 0.023f, new UiColor(28, 38, 56, 255));
                 Text("REGISTRATION & PROOF OF INSURANCE", left + 0.008f, top + 0.004f, 0.19f, TextPrimary, 4, 1);
-
                 UiColor inkDark = new UiColor(18, 24, 38, 255);
                 UiColor inkMuted = new UiColor(72, 86, 110, 255);
                 Text(_docsVeh.Plate + "  •  " + Clip(_docsVeh.ModelName.ToUpper(), 14), left + 0.008f, top + 0.029f, 0.23f, inkDark, 4, 1);
                 Text("Owner: " + Clip(_docsVeh.OwnerName, 22), left + 0.008f, top + 0.050f, 0.19f, inkMuted, 0, 1);
-
                 Badge(_docsVeh.RegistrationValid ? "REG VALID" : "REG EXPIRED", left + 0.008f, top + 0.070f, 0.074f, 0.021f,
                     _docsVeh.RegistrationValid ? BadgeBgGreen : BadgeBgAmber, _docsVeh.RegistrationValid ? StatusGreen : StatusAmber);
                 Badge(_docsVeh.InsuranceValid ? "INS VALID" : "NO INS", left + 0.088f, top + 0.070f, 0.072f, 0.021f,
@@ -256,14 +341,10 @@ namespace BlueLineLSPDFR
         public static void DrawPatrolHud(bool onDuty, string callsign, string callTitle, bool callPending, bool bleeding,
             bool showAlpr, string alprPlate, string alprModel, string alprStatus, int alprAlertLevel)
         {
-            float barW = 0.27f;
-            float barH = 0.036f;
-            float barLeft = 0.365f;
-            float barTop = 0.014f;
+            float barW = 0.27f, barH = 0.036f, barLeft = 0.365f, barTop = 0.014f;
 
             Card(barLeft, barTop, barW, barH, new UiColor(12, 16, 24, 210), BorderDim);
-            UiColor dotCol = onDuty ? StatusGreen : TextMuted;
-            RectTopLeft(barLeft + 0.008f, barTop + 0.011f, 0.008f, 0.013f, dotCol);
+            RectTopLeft(barLeft + 0.008f, barTop + 0.011f, 0.008f, 0.013f, onDuty ? StatusGreen : TextMuted);
             Text(onDuty ? "10-41  " + callsign : "10-42  OFF DUTY", barLeft + 0.022f, barTop + 0.006f, 0.26f, TextPrimary, 4, 1);
 
             if (bleeding)
@@ -277,13 +358,11 @@ namespace BlueLineLSPDFR
 
             if (showAlpr && onDuty)
             {
-                float aTop = barTop + barH + 0.008f;
-                float aH = 0.032f;
+                float aTop = barTop + barH + 0.008f, aH = 0.032f;
                 Card(barLeft, aTop, barW, aH, new UiColor(10, 14, 22, 205), alprAlertLevel == 2 ? StatusRed : (alprAlertLevel == 1 ? StatusAmber : BorderDim));
                 Text("ALPR", barLeft + 0.008f, aTop + 0.005f, 0.22f, AccentBlue, 4, 1);
                 string plateText = string.IsNullOrEmpty(alprPlate) ? "SCANNING..." : alprPlate + "  " + Clip(alprModel, 10);
                 Text(plateText, barLeft + 0.042f, aTop + 0.005f, 0.24f, TextPrimary, 0, 1);
-
                 if (!string.IsNullOrEmpty(alprPlate))
                 {
                     UiColor bBg = alprAlertLevel == 2 ? BadgeBgRed : (alprAlertLevel == 1 ? BadgeBgAmber : BadgeBgGreen);
@@ -292,7 +371,9 @@ namespace BlueLineLSPDFR
                 }
             }
 
+            DrawDispatchCard();
             DrawActiveDocuments();
+            DrawLabDevice();
         }
     }
 }
