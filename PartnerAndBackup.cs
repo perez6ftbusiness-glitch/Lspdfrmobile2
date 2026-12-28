@@ -53,9 +53,10 @@ namespace BlueLineLSPDFR
         private const ulong HASH_TASK_HELI_CHASE = 0xAC83B1DB38D0ADA0;
         private const ulong HASH_SET_SEARCHLIGHT = 0x14E85C5EE7A4D542;
         private const ulong HASH_GET_CLOSEST_VEHICLE_NODE_WITH_HEADING = 0xFF071FB798B803B0;
+        private const ulong HASH_TASK_VEHICLE_MISSION_COORS_TARGET = 0xF0AF20AA7731F8C3;
+        private const ulong HASH_SET_DRIVER_RACING_MODIFIER = 0xDED5AF5A0EA4B297;
 
-        // Runs red lights, smoothly swerves/changes lanes around cars & objects without brake-checking every node
-        private const int DRIVE_STYLE_CODE3 = 786492;
+        private const int DRIVE_STYLE_CODE3 = 786468;
         private const int DRIVE_STYLE_NORMAL = 786603;
 
         public static Ped PartnerPed = null;
@@ -119,22 +120,13 @@ namespace BlueLineLSPDFR
 
         private static void IssueEnRouteDriveTask(DispatchedUnit u, float speed)
         {
-            float dist = u.Veh.Position.DistanceTo(u.Destination);
             Vector3 target = u.Destination;
-            if (dist > 220f)
-            {
-                Vector3 dir = u.Destination - u.Veh.Position;
-                dir.Z = 0f;
-                if (dir.Length() > 0.01f) dir.Normalize();
-                Vector3 step = SnapToStreet(u.Veh.Position + dir * 180f);
-                if (step.DistanceTo(u.Veh.Position) >= 90f) target = step;
-            }
-
             u.NavWaypoint = target;
             u.LastNavUpdateMs = Game.GameTime;
 
-            Function.Call(Hash.TASK_VEHICLE_DRIVE_TO_COORD, u.CrewPed.Handle, u.Veh.Handle,
-                target.X, target.Y, target.Z, speed, 0, u.Veh.Model.Hash, DRIVE_STYLE_CODE3, 8.0f, -1.0f);
+            Function.Call((Hash)HASH_SET_DRIVER_RACING_MODIFIER, u.CrewPed.Handle, 1.0f);
+            Function.Call((Hash)HASH_TASK_VEHICLE_MISSION_COORS_TARGET, u.CrewPed.Handle, u.Veh.Handle,
+                target.X, target.Y, target.Z, 13, speed, DRIVE_STYLE_CODE3, 8.0f, 12.0f, false);
             Function.Call(Hash.SET_PED_KEEP_TASK, u.CrewPed.Handle, true);
         }
 
@@ -146,6 +138,7 @@ namespace BlueLineLSPDFR
             PartnerPed = AppearanceAndFleet.SpawnOfficerByModel(PedHash.Cop01SMY, spawnPos, player.Heading, WeaponHash.CarbineRifle);
             if (PartnerPed == null || !PartnerPed.Exists()) return;
 
+            PartnerPed.BlockPermanentEvents = false;
             PartnerPed.IsPersistent = true;
             Function.Call(Hash.SET_ENTITY_AS_MISSION_ENTITY, PartnerPed.Handle, true, true);
             PartnerBlip = PartnerPed.AddBlip();
@@ -264,6 +257,7 @@ namespace BlueLineLSPDFR
                 : (Entity)suspect;
 
             Function.Call(Hash.CLEAR_PED_TASKS, u.CrewPed.Handle);
+            u.CrewPed.BlockPermanentEvents = true;
             Function.Call(Hash.SET_BLOCKING_OF_NON_TEMPORARY_EVENTS, u.CrewPed.Handle, true);
             Function.Call((Hash)HASH_TASK_VEHICLE_CHASE, u.CrewPed.Handle, chaseEnt.Handle);
             Function.Call((Hash)HASH_SET_CHASE_DIST, u.CrewPed.Handle, 14f + (slot * 10f));
@@ -289,7 +283,6 @@ namespace BlueLineLSPDFR
                 && TrafficStopAndALPR.TargetDriver != null && TrafficStopAndALPR.TargetDriver.Exists();
             bool calloutActive = Callouts.ActiveType != CalloutType.None;
 
-            // Destination: 1) Fleeing suspect, 2) Crime Scene of Callout, 3) Current player location
             Vector3 scenePos = pursuitActive ? TrafficStopAndALPR.TargetDriver.Position
                 : (calloutActive ? Callouts.CallLocation : playerPos);
 
@@ -419,6 +412,8 @@ namespace BlueLineLSPDFR
 
             if (driver == null || !driver.Exists()) { veh.Delete(); return; }
             driver.IsPersistent = true;
+            driver.BlockPermanentEvents = true;
+            Function.Call(Hash.SET_BLOCKING_OF_NON_TEMPORARY_EVENTS, driver.Handle, true);
             Function.Call(Hash.SET_ENTITY_AS_MISSION_ENTITY, driver.Handle, true, true);
             driver.SetIntoVehicle(veh, VehicleSeat.Driver);
 
@@ -441,6 +436,8 @@ namespace BlueLineLSPDFR
                 if (extra != null && extra.Exists())
                 {
                     extra.IsPersistent = true;
+                    extra.BlockPermanentEvents = true;
+                    Function.Call(Hash.SET_BLOCKING_OF_NON_TEMPORARY_EVENTS, extra.Handle, true);
                     Function.Call(Hash.SET_ENTITY_AS_MISSION_ENTITY, extra.Handle, true, true);
                     extra.SetIntoVehicle(veh, seats[e]);
                     unit.ExtraCrew.Add(extra);
@@ -456,6 +453,7 @@ namespace BlueLineLSPDFR
                     if (dog != null && dog.Exists())
                     {
                         dog.IsPersistent = true;
+                        dog.BlockPermanentEvents = true;
                         dog.RelationshipGroup = player.RelationshipGroup;
                         dog.SetIntoVehicle(veh, VehicleSeat.Passenger);
                         unit.ExtraCrew.Add(dog);
@@ -468,7 +466,6 @@ namespace BlueLineLSPDFR
             unit.UnitBlip = b;
             ActiveUnits.Add(unit);
 
-            // ASSIGN DIRECT DRIVING TASK ONCE (NO SPAMMING, NO BRAKE-TAPPING)
             if (pursuitActive)
             {
                 unit.TargetEntity = TrafficStopAndALPR.TargetDriver;
@@ -482,7 +479,6 @@ namespace BlueLineLSPDFR
                 unit.Destination = roadDest;
                 unit.State = UnitState.EnRoute;
 
-                Function.Call(Hash.SET_BLOCKING_OF_NON_TEMPORARY_EVENTS, driver.Handle, true);
                 Function.Call(Hash.SET_DRIVER_ABILITY, driver.Handle, 1.0f);
                 Function.Call(Hash.SET_DRIVER_AGGRESSIVENESS, driver.Handle, 0.35f);
                 IssueEnRouteDriveTask(unit, 24f);
@@ -658,12 +654,6 @@ namespace BlueLineLSPDFR
                     float distToScene = u.Veh.Position.DistanceTo(liveScene);
                     float dist = Math.Min(distToDest, distToScene);
 
-                    // Advance to next 180m road waypoint when heading to a distant callout (>220m)
-                    if (u.NavWaypoint != u.Destination && u.Veh.Position.DistanceTo(u.NavWaypoint) < 65f && now - u.LastNavUpdateMs > 2500)
-                    {
-                        IssueEnRouteDriveTask(u, 24f);
-                    }
-
                     // Slow down once inside 45m so the unit pulls up smoothly
                     if (!u.ApproachSlowed && dist < 45f)
                     {
@@ -676,13 +666,22 @@ namespace BlueLineLSPDFR
                     {
                         u.State = UnitState.OnScene;
                         u.ArrivedTime = now;
+                        u.CrewPed.BlockPermanentEvents = false;
                         Function.Call(Hash.SET_BLOCKING_OF_NON_TEMPORARY_EVENTS, u.CrewPed.Handle, false);
+                        foreach (Ped ex in u.ExtraCrew)
+                        {
+                            if (ex != null && ex.Exists())
+                            {
+                                ex.BlockPermanentEvents = false;
+                                Function.Call(Hash.SET_BLOCKING_OF_NON_TEMPORARY_EVENTS, ex.Handle, false);
+                            }
+                        }
+
                         Function.Call(Hash.SET_VEHICLE_FORWARD_SPEED, u.Veh.Handle, 0f);
                         Function.Call(Hash.SET_VEHICLE_HANDBRAKE, u.Veh.Handle, true);
                         Function.Call((Hash)HASH_SET_MUTED_SIRENS, u.Veh.Handle, true);
                         Function.Call(Hash.CLEAR_PED_TASKS, u.CrewPed.Handle);
 
-                        // Officers step out and secure scene
                         u.CrewPed.Task.LeaveVehicle(LeaveVehicleFlags.LeaveDoorOpen);
                         foreach (Ped ex in u.ExtraCrew)
                             if (ex != null && ex.Exists()) ex.Task.LeaveVehicle(LeaveVehicleFlags.LeaveDoorOpen);
