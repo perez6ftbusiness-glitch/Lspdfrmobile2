@@ -11,7 +11,8 @@ namespace BlueLineLSPDFR
     public class StationLocation
     {
         public string Name;
-        public Vector3 Position;
+        public Vector3 Position;     // Exterior front porch / duty marker
+        public Vector3 InteriorPos;  // Inside MLO shell (for PIN_INTERIOR & door unlocking)
         public Vector3 ArmorySpot;
         public Vector3 GarageSpawn;
         public float GarageHeading;
@@ -26,7 +27,8 @@ namespace BlueLineLSPDFR
             {
                 Name = "Paleto Bay Sheriff's Office",
                 Position = new Vector3(-448.1f, 6012.5f, 31.7f),
-                ArmorySpot = new Vector3(-444.2f, 6016.2f, 31.7f),
+                InteriorPos = new Vector3(-445.25f, 6013.16f, 30.72f),
+                ArmorySpot = new Vector3(-440.5f, 6011.2f, 31.7f),
                 GarageSpawn = new Vector3(-455.8f, 6001.2f, 31.3f),
                 GarageHeading = 315f
             },
@@ -34,6 +36,7 @@ namespace BlueLineLSPDFR
             {
                 Name = "Rockford Hills Police Station",
                 Position = new Vector3(-560.8f, -134.0f, 38.0f),
+                InteriorPos = Vector3.Zero,
                 ArmorySpot = new Vector3(-557.2f, -130.5f, 38.0f),
                 GarageSpawn = new Vector3(-569.2f, -124.8f, 37.6f),
                 GarageHeading = 210f
@@ -42,6 +45,7 @@ namespace BlueLineLSPDFR
             {
                 Name = "Vinewood Police Station",
                 Position = new Vector3(638.5f, 1.8f, 82.8f),
+                InteriorPos = Vector3.Zero,
                 ArmorySpot = new Vector3(642.5f, 5.2f, 82.8f),
                 GarageSpawn = new Vector3(626.5f, 14.2f, 82.8f),
                 GarageHeading = 250f
@@ -50,6 +54,7 @@ namespace BlueLineLSPDFR
             {
                 Name = "Vespucci Police Station",
                 Position = new Vector3(-1108.1f, -845.2f, 19.3f),
+                InteriorPos = Vector3.Zero,
                 ArmorySpot = new Vector3(-1103.5f, -841.0f, 19.3f),
                 GarageSpawn = new Vector3(-1121.0f, -856.0f, 13.5f),
                 GarageHeading = 40f
@@ -58,6 +63,7 @@ namespace BlueLineLSPDFR
             {
                 Name = "Sandy Shores Sheriff's Office",
                 Position = new Vector3(1853.2f, 3686.5f, 34.2f),
+                InteriorPos = new Vector3(1854.25f, 3686.74f, 33.27f),
                 ArmorySpot = new Vector3(1857.2f, 3689.5f, 34.2f),
                 GarageSpawn = new Vector3(1862.5f, 3681.5f, 33.7f),
                 GarageHeading = 210f
@@ -142,7 +148,6 @@ namespace BlueLineLSPDFR
             Function.Call(Hash.SET_ENTITY_COORDS_NO_OFFSET, mover.Handle, dest.X, dest.Y, dest.Z + 1.0f, false, false, false);
             mover.Heading = hdg;
 
-            // Wait cleanly until ground collision streams in so you NEVER fall through the map!
             int start = Game.GameTime;
             while (!Function.Call<bool>(Hash.HAS_COLLISION_LOADED_AROUND_ENTITY, mover.Handle) && Game.GameTime - start < 2200)
             {
@@ -155,9 +160,7 @@ namespace BlueLineLSPDFR
             {
                 float groundZ = outZ.GetResult<float>();
                 if (groundZ > 1.0f)
-                {
                     Function.Call(Hash.SET_ENTITY_COORDS_NO_OFFSET, mover.Handle, dest.X, dest.Y, groundZ + (inCar ? 0.6f : 1.0f), false, false, false);
-                }
             }
 
             if (!inCar && pv != null && pv.Exists())
@@ -167,19 +170,49 @@ namespace BlueLineLSPDFR
             }
 
             mover.IsPositionFrozen = false;
-            TryPinSheriffInterior(st.Position);
+            UnlockStationInteriorAndDoors(st);
 
             Function.Call(Hash.DO_SCREEN_FADE_IN, 450);
             PoliceData.Notify("~b~[HQ Transfer]~w~ Arrived at ~g~" + st.Name);
         }
 
-        private static void TryPinSheriffInterior(Vector3 pos)
+        private static void UnlockStationInteriorAndDoors(StationLocation st)
         {
-            int interiorId = Function.Call<int>(Hash.GET_INTERIOR_AT_COORDS, pos.X, pos.Y, pos.Z);
+            if (st == null || st.InteriorPos == Vector3.Zero) return;
+
+            int interiorId = Function.Call<int>(Hash.GET_INTERIOR_AT_COORDS, st.InteriorPos.X, st.InteriorPos.Y, st.InteriorPos.Z);
             if (interiorId > 0)
             {
                 Function.Call(Hash.PIN_INTERIOR_IN_MEMORY, interiorId);
+                Function.Call(Hash.REFRESH_INTERIOR, interiorId);
             }
+
+            // Unlock all nearby door props cleanly without external ASI needed
+            Prop[] props = World.GetNearbyProps(st.InteriorPos, 16f);
+            foreach (Prop pr in props)
+            {
+                if (pr == null || !pr.Exists()) continue;
+                Function.Call(Hash.SET_STATE_OF_CLOSEST_DOOR_OF_TYPE, pr.Model.Hash,
+                    pr.Position.X, pr.Position.Y, pr.Position.Z, false, 0.0f, false);
+                Function.Call(Hash.FREEZE_ENTITY_POSITION, pr.Handle, false);
+            }
+        }
+
+        public static void EnterOrExitPaletoSheriff()
+        {
+            Ped player = Game.Player.Character;
+            StationLocation paleto = Stations[0]; // Paleto Bay Sheriff's Office
+            if (player.Position.DistanceTo(paleto.InteriorPos) > 45f)
+            {
+                FastTravelToStation(paleto);
+                return;
+            }
+
+            UnlockStationInteriorAndDoors(paleto);
+            bool currentlyInside = player.Position.DistanceTo(paleto.InteriorPos) < 5.5f;
+            Vector3 target = currentlyInside ? paleto.Position + new Vector3(-2.5f, 1.5f, 0.2f) : paleto.InteriorPos + new Vector3(0f, 0f, 1.0f);
+            Function.Call(Hash.SET_ENTITY_COORDS_NO_OFFSET, player.Handle, target.X, target.Y, target.Z, false, false, false);
+            PoliceData.Notify(currentlyInside ? "~b~Stepped outside Paleto Bay Sheriff's Office." : "~g~Entered Paleto Bay Sheriff's Office (v_sheriff2).");
         }
 
         public static void SpawnPatrolVehicle(string modelName, string label)
@@ -232,13 +265,13 @@ namespace BlueLineLSPDFR
 
         public static void UpdateMedicalTick(int deltaMs)
         {
-            if (Game.GameTime - _lastInteriorCheckMs > 3000)
+            if (Game.GameTime - _lastInteriorCheckMs > 2500)
             {
                 _lastInteriorCheckMs = Game.GameTime;
                 StationLocation st = GetNearestStation(Game.Player.Character.Position);
-                if (st != null && Game.Player.Character.Position.DistanceTo(st.Position) < 45f)
+                if (st != null && st.InteriorPos != Vector3.Zero && Game.Player.Character.Position.DistanceTo(st.Position) < 45f)
                 {
-                    TryPinSheriffInterior(st.Position);
+                    UnlockStationInteriorAndDoors(st);
                 }
             }
 
@@ -333,6 +366,10 @@ namespace BlueLineLSPDFR
             NativeListItem<string> travelItem = new NativeListItem<string>("Fast-Travel Precinct", "Warp cleanly to Paleto Bay or City HQ.", stNames);
             travelItem.Activated += (s, e) => { menu.Visible = false; FastTravelToStation(Stations[travelItem.SelectedIndex]); };
             menu.Add(travelItem);
+
+            NativeItem enterPaleto = new NativeItem("Enter / Exit Paleto Bay Interior", "Step inside/outside Paleto Sheriff (v_sheriff2).");
+            enterPaleto.Activated += (s, e) => { menu.Visible = false; EnterOrExitPaletoSheriff(); };
+            menu.Add(enterPaleto);
 
             NativeItem repairItem = new NativeItem("Garage: Repair & Wash Cruiser", "Fixes damage and cleans patrol car.");
             repairItem.Activated += (s, e) => RepairAndWashCruiser();
