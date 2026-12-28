@@ -33,7 +33,7 @@ namespace BlueLineLSPDFR
             Ped[] nearby = World.GetNearbyPeds(player.Position, 45f);
             foreach (Ped p in nearby)
             {
-                if (p == null || !p.Exists() || p == player || p.IsDead) continue;
+                if (p == null || !p.Exists() || p == player || p.IsDead || p.IsInVehicle()) continue;
                 int pedType = Function.Call<int>(Hash.GET_PED_TYPE, p.Handle);
                 if (pedType == 6)
                 {
