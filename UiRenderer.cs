@@ -272,7 +272,7 @@ namespace BlueLineLSPDFR
             Text(Clip(_dispLoc, 42), left + 0.010f, top + 0.062f, 0.20f, AccentBlue, 0, 1);
             Text(Clip(_dispIntel, 84), left + 0.010f, top + 0.082f, 0.19f, TextMuted, 0, 1, left + w - 0.010f);
 
-            Text("ON FOOT: E / D-Pad Right  •  OR CALLOUTS MENU", left + w * 0.5f, top + 0.107f, 0.17f, TextPrimary, 4, 0);
+            Text("TAP B: ACCEPT + AUTO BACKUP  •  OR CALLOUTS MENU", left + w * 0.5f, top + 0.107f, 0.17f, TextPrimary, 4, 0);
 
             // Shrinking timeout bar
             float total = Math.Max(1f, _dispEndMs - _dispStartMs);
