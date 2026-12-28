@@ -222,7 +222,7 @@ namespace BlueLineLSPDFR
                 ? (Entity)suspect.CurrentVehicle
                 : (Entity)suspect;
             Function.Call(Hash.SET_DRIVER_ABILITY, u.CrewPed.Handle, 1.0f);
-            Function.Call(Hash.SET_DRIVER_AGGRESSIVENESS, u.CrewPed.Handle, 0.9f);
+            Function.Call(Hash.SET_DRIVER_AGGRESSIVENESS, u.CrewPed.Handle, 0.85f);
             Function.Call((Hash)HASH_TASK_VEHICLE_CHASE, u.CrewPed.Handle, chaseEnt.Handle);
             Function.Call((Hash)HASH_SET_CHASE_DIST, u.CrewPed.Handle, 14f + (u.SlotIndex * 12f));
             Function.Call(Hash.SET_DRIVE_TASK_CRUISE_SPEED, u.CrewPed.Handle, 36f);
@@ -240,7 +240,7 @@ namespace BlueLineLSPDFR
             Function.Call(Hash.SET_DRIVER_AGGRESSIVENESS, u.CrewPed.Handle, 0.8f);
 
             float dist = u.Veh.Position.DistanceTo(leader.Position);
-            Vector3 behindPos = leader.Position - leader.ForwardVector * (14f + u.SlotIndex * 10f);
+            Vector3 behindPos = leader.Position - leader.ForwardVector * (14f + u.SlotIndex * 12f);
             float targetSpeed = dist > 45f ? 42f : Math.Max(18f, leader.Speed + 6f);
 
             Function.Call(Hash.TASK_VEHICLE_DRIVE_TO_COORD_LONGRANGE, u.CrewPed.Handle, u.Veh.Handle,
@@ -466,7 +466,7 @@ namespace BlueLineLSPDFR
             {
                 unit.State = UnitState.Escorting;
                 AssignEscortTarget(unit, player.CurrentVehicle);
-                PoliceData.Notify("~b~[DISPATCH]~w~ " + name + " en route behind you!");
+                PoliceData.Notify("~b~[DISPATCH]~w~ " + name + " following you Code " + codeLevel + "!");
             }
             else
             {
@@ -635,7 +635,7 @@ namespace BlueLineLSPDFR
                 if (IsGroundPolice(u.Role) && u.State == UnitState.Working)
                 {
                     float distToMe = u.Veh.Position.DistanceTo(me.Position);
-                    if (pursuitActive || (meInVeh && distToMe > 35f))
+                    if (pursuitActive || (meInVeh && distToMe > 38f))
                     {
                         u.State = UnitState.Remounting;
                         u.RemountTime = now;
@@ -696,7 +696,7 @@ namespace BlueLineLSPDFR
                     continue;
                 }
 
-                // --- ESCORTING (SPEED-MATCHED FOLLOW + INSTANT STOP WHEN YOU STOP/GET OUT!) ---
+                // --- ESCORTING (SPEED-MATCHED FOLLOW + STOPS IMMEDIATELY WHEN YOU STOP OR EXIT!) ---
                 if (u.State == UnitState.Escorting)
                 {
                     if (pursuitActive)
@@ -710,7 +710,7 @@ namespace BlueLineLSPDFR
                     float dMe = u.Veh.Position.DistanceTo(me.Position);
                     bool playerStopped = !meInVeh || (me.CurrentVehicle != null && me.CurrentVehicle.Speed < 3.0f);
 
-                    // Stop immediately when player stops or steps out nearby (even while ON CALL!)
+                    // Stop right behind player when player stops or steps out (even while ON CALL!)
                     if (playerStopped && dMe < 28f)
                     {
                         Function.Call((Hash)HASH_TEMP_ACTION, u.CrewPed.Handle, u.Veh.Handle, 27, 2000);
@@ -732,7 +732,7 @@ namespace BlueLineLSPDFR
                         continue;
                     }
 
-                    // Keep up smoothly when player is driving (+ smart catch-up if far behind)
+                    // Keep up smoothly when player is driving (+ smart catch-up if stranded > 180m away)
                     if (meInVeh && me.CurrentVehicle != null)
                     {
                         if (dMe > 180f)
@@ -781,7 +781,7 @@ namespace BlueLineLSPDFR
                     {
                         u.LastOrderMs = now;
                         Function.Call(Hash.TASK_VEHICLE_DRIVE_TO_COORD_LONGRANGE, u.CrewPed.Handle, u.Veh.Handle,
-                            dest.X, dest.Y, dest.Z, 18f, DRIVE_STYLE_SAFE, 7.0f);
+                            dest.X, dest.Y, dest.Z, 16f, DRIVE_STYLE_SAFE, 7.0f);
                     }
                     continue;
                 }
@@ -980,7 +980,7 @@ namespace BlueLineLSPDFR
             code3All.Activated += (s, e) => DispatchCode3AllUnits();
             menu.Add(code3All);
 
-            NativeItem lspdItem = new NativeItem("LSPD Patrol (2 Officers)", "Follows at speed & stops with you!");
+            NativeItem lspdItem = new NativeItem("LSPD Patrol (2 Officers)", "Follows at speed & stops w/ you!");
             lspdItem.Activated += (s, e) => DispatchService(ServiceRole.LocalPatrol, 3);
             menu.Add(lspdItem);
 
