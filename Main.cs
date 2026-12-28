@@ -33,7 +33,6 @@ namespace BlueLineLSPDFR
         private int _lastInputMs = 0;
         private int _lastDownTapMs = 0;
 
-        // Clean hold-Lights detector in cruiser (NEVER accepts 911 calls!)
         private int _ctxHoldStartMs = 0;
         private bool _ctxHoldFired = false;
 
@@ -65,16 +64,19 @@ namespace BlueLineLSPDFR
 
             StyleMenu(_mainMenu);
             StyleMenu(_dutyMenu);
+            StyleMenu(DutyAndTrunk.ArmoryMenu);
+            StyleMenu(DutyAndTrunk.GarageMenu);
+            StyleMenu(DutyAndTrunk.BookingMenu);
             StyleMenu(_wardrobeMenu);
             StyleMenu(_stopMenu);
             StyleMenu(_suspectMenu);
             StyleMenu(_backupMenu);
             StyleMenu(_calloutMenu);
 
-            LinkSubmenu("Duty & Trunk Arsenal", "10-41/42, Vest, Rifle, Shotgun & Tourniquet", _dutyMenu);
-            LinkSubmenu("Wardrobe & Fleet", "Your 4 Add-On Cars & Uniforms", _wardrobeMenu);
+            LinkSubmenu("Duty & Station HQ", "10-41/42, Paleto Fast-Travel, Armory & Cells", _dutyMenu);
+            LinkSubmenu("Wardrobe & Fleet", "Total Cop Overhaul Gear & 4 Add-On Cars", _wardrobeMenu);
             LinkSubmenu("Traffic Stop & ALPR", "Parallel curb stops, DUI & photo ID", _stopMenu);
-            LinkSubmenu("Suspect & Evidence", "Animated cuff, search, DUI & rear-door load", _suspectMenu);
+            LinkSubmenu("Suspect & Evidence", "Cuff, search, First Aid, DUI & rear-door load", _suspectMenu);
             LinkSubmenu("Backup & Units", "Partner, Code 3, SWAT, K9, Air-1, EMS, Tow", _backupMenu);
             LinkSubmenu("Dispatch Callouts", "Accept, trigger or clear 911 callouts", _calloutMenu);
 
@@ -89,6 +91,7 @@ namespace BlueLineLSPDFR
 
         private void StyleMenu(NativeMenu menu)
         {
+            if (menu == null) return;
             menu.Offset = new PointF(185f, 80f);
             menu.Width = 420f;
             menu.Banner = new ScaledRectangle(PointF.Empty, new SizeF(420f, 100f)) { Color = Color.FromArgb(245, 14, 20, 32) };
@@ -195,7 +198,6 @@ namespace BlueLineLSPDFR
 
         private void HandleTouchAndControllerInputs()
         {
-            // F7 toggles Main BlueLine Menu (or closes Vulcan MDT tablet)
             short f7State = GetAsyncKeyState(VK_F7);
             bool f7Down = (f7State & 0x8000) != 0;
             bool f7Tapped = (f7State & 0x0001) != 0;
@@ -209,7 +211,6 @@ namespace BlueLineLSPDFR
             }
             _f7WasDown = f7Down;
 
-            // B accepts pending 911 callout ANYWHERE (driving, stopped, or on foot) + auto-dispatches recommended backup!
             short bState = GetAsyncKeyState(VK_B);
             bool bDown = (bState & 0x8000) != 0;
             bool bTapped = (bState & 0x0001) != 0;
@@ -232,7 +233,6 @@ namespace BlueLineLSPDFR
             bool inCruiser = PoliceData.OnDuty && player.IsInVehicle() && player.CurrentVehicle != null
                 && player.CurrentVehicle.ClassType == VehicleClass.Emergency;
 
-            // IN-VEHICLE ONLY: Hold Lights (Context OR Headlight) for 0.35s = Brief siren chirp + Pull Over / Clear Stop
             if (inCruiser && !IsAnyMenuOpen())
             {
                 bool holdingStopKey = PoliceData.IsControlPressed(Control.Context)
@@ -294,17 +294,44 @@ namespace BlueLineLSPDFR
                 return;
             }
 
-            // ON-FOOT ONLY context button (never conflicts with cruiser Lights button!)
+            // ON-FOOT E / Context button (First Aid -> Trunk -> Station Zones -> Stops/Suspects)
             if (!IsAnyMenuOpen() && !player.IsInVehicle() && PoliceData.IsControlJustPressed(Control.Context))
             {
+                // 1. Holding First Aid Kit near hurt/downed civilian -> treat with animation!
+                if (DutyAndTrunk.HoldingFirstAidKit)
+                {
+                    Ped patient = SuspectAndEvidence.FindNearestWoundedCivilian(3.5f);
+                    if (patient != null)
+                    {
+                        _lastInputMs = Game.GameTime;
+                        SuspectAndEvidence.TreatCivilianWithFirstAid(patient);
+                        return;
+                    }
+                    if (DutyAndTrunk.IsNearPatrolTrunk())
+                    {
+                        _lastInputMs = Game.GameTime;
+                        DutyAndTrunk.StoreFirstAidKitInTrunk();
+                        return;
+                    }
+                }
+
+                // 2. Red Armory, Yellow Holding Cells, or Green Garage Parking indicators!
+                if (DutyAndTrunk.TryOpenNearbyStationZone())
+                {
+                    _lastInputMs = Game.GameTime;
+                    return;
+                }
+
+                // 3. Blue Office / Duty indicator
                 StationLocation st = DutyAndTrunk.GetNearestStation(player.Position);
-                if (st != null && player.Position.DistanceTo(st.Position) < 4.0f)
+                if (st != null && player.Position.DistanceTo(st.Position) < 2.8f)
                 {
                     _lastInputMs = Game.GameTime;
                     _dutyMenu.Visible = true;
                     return;
                 }
 
+                // 4. Cruiser Trunk (when empty-handed)
                 if (DutyAndTrunk.IsNearPatrolTrunk())
                 {
                     _lastInputMs = Game.GameTime;
@@ -336,29 +363,31 @@ namespace BlueLineLSPDFR
         {
             if (VulcanMDT.IsVisible) return;
 
-            Ped player = Game.Player.Character;
-            StationLocation nearest = DutyAndTrunk.GetNearestStation(player.Position);
-            if (nearest != null)
+            bool menuOpen = IsAnyMenuOpen();
+            DutyAndTrunk.DrawStationZoneMarkers(menuOpen);
+
+            if (menuOpen) return;
+
+            if (DutyAndTrunk.HoldingFirstAidKit)
             {
-                float d = player.Position.DistanceTo(nearest.Position);
-                if (d < 28f)
+                if (SuspectAndEvidence.FindNearestWoundedCivilian(3.5f) != null)
                 {
-                    World.DrawMarker(MarkerType.Cylinder, nearest.Position - Vector3.WorldUp * 0.95f,
-                        Vector3.Zero, Vector3.Zero, new Vector3(1.5f, 1.5f, 0.9f), Color.FromArgb(140, 0, 120, 255));
-                    if (d < 3.5f && !IsAnyMenuOpen())
-                    {
-                        PoliceData.ShowHelpThisFrame("Tap ~b~F7~w~ -> Duty & Trunk Arsenal to go on duty.");
-                    }
+                    PoliceData.ShowHelpThisFrame("Press ~INPUT_CONTEXT~ (~b~E~w~) to ~g~Treat Civilian with First Aid Kit~w~!");
+                    return;
+                }
+                if (DutyAndTrunk.IsNearPatrolTrunk())
+                {
+                    PoliceData.ShowHelpThisFrame("Press ~INPUT_CONTEXT~ (~b~E~w~) to store ~g~First Aid Kit~w~ in cruiser trunk.");
+                    return;
                 }
             }
-
-            if (DutyAndTrunk.IsNearPatrolTrunk() && !IsAnyMenuOpen())
+            else if (DutyAndTrunk.IsNearPatrolTrunk())
             {
-                PoliceData.ShowHelpThisFrame("Tap ~b~F7~w~ -> Duty & Trunk Arsenal for gear & Tourniquet.");
+                PoliceData.ShowHelpThisFrame("Press ~INPUT_CONTEXT~ (~b~E~w~) for Trunk Gear (~g~" + DutyAndTrunk.TrunkFirstAidKits + " First Aid Kits~w~).");
             }
-            else if (PoliceData.OnDuty && PoliceData.IsOfficerBleeding && !IsAnyMenuOpen())
+            else if (PoliceData.OnDuty && PoliceData.IsOfficerBleeding)
             {
-                PoliceData.ShowHelpThisFrame("~r~BLEEDING:~w~ Tap ~b~F7~w~ -> Duty/Trunk to apply ~g~CAT Tourniquet~w~!");
+                PoliceData.ShowHelpThisFrame("~r~BLEEDING:~w~ Tap ~b~F7~w~ -> Duty & Station HQ to apply ~g~CAT Tourniquet~w~!");
             }
         }
 
@@ -369,6 +398,9 @@ namespace BlueLineLSPDFR
                 VulcanMDT.Close();
                 _mainMenu.Visible = false;
                 _dutyMenu.Visible = false;
+                if (DutyAndTrunk.ArmoryMenu != null) DutyAndTrunk.ArmoryMenu.Visible = false;
+                if (DutyAndTrunk.GarageMenu != null) DutyAndTrunk.GarageMenu.Visible = false;
+                if (DutyAndTrunk.BookingMenu != null) DutyAndTrunk.BookingMenu.Visible = false;
                 _wardrobeMenu.Visible = false;
                 _stopMenu.Visible = false;
                 _suspectMenu.Visible = false;
@@ -384,6 +416,9 @@ namespace BlueLineLSPDFR
         private bool IsAnyMenuOpen()
         {
             return VulcanMDT.IsVisible || _mainMenu.Visible || _dutyMenu.Visible ||
+                   (DutyAndTrunk.ArmoryMenu != null && DutyAndTrunk.ArmoryMenu.Visible) ||
+                   (DutyAndTrunk.GarageMenu != null && DutyAndTrunk.GarageMenu.Visible) ||
+                   (DutyAndTrunk.BookingMenu != null && DutyAndTrunk.BookingMenu.Visible) ||
                    _wardrobeMenu.Visible || _stopMenu.Visible || _suspectMenu.Visible ||
                    _backupMenu.Visible || _calloutMenu.Visible;
         }
@@ -392,7 +427,7 @@ namespace BlueLineLSPDFR
         {
             PoliceData.TrafficDensityOverride = -1f;
             UiRenderer.ClearHeadshots();
-            DutyAndTrunk.CleanupBlips();
+            DutyAndTrunk.CleanupAll();
             PartnerAndBackup.DismissPartner();
             PartnerAndBackup.DismissAllBackup();
             Callouts.EndCallout(true);
