@@ -447,7 +447,7 @@ namespace BlueLineLSPDFR
             }
 
             // Spawn driver cleanly just like EMS (no weapons / no player relationship override while driving)
-            Ped driver = SpawnCleanDriver(pedHash, spawnPos + new Vector3(1f, 1f, 0f), spawnHeading);
+            Ped driver = SpawnCleanDriver(PedHash.Paramedic01SMM, spawnPos + new Vector3(1f, 1f, 0f), spawnHeading);
             if (driver == null || !driver.Exists()) { veh.Delete(); return; }
             driver.IsPersistent = true;
             driver.BlockPermanentEvents = true;
