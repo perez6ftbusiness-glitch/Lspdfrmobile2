@@ -106,10 +106,9 @@ namespace BlueLineLSPDFR
             }
 
             Ped player = Game.Player.Character;
-            DutyAndTrunk.DropHeldMedkitProp(); // Temporarily set red medic bag on the ground next to patient
+            DutyAndTrunk.DropHeldMedkitProp();
 
-            Model m = new Model("prop_med_bag_01");
-            m.Request(400);
+            Model m = new Model("prop_med_bag_01"); m.Request(400);
             if (!m.IsValid || !m.IsInCdImage) { m = new Model("prop_ld_health_pack"); m.Request(300); }
             if (m.IsValid) _groundMedkit = World.CreateProp(m, patient.Position + player.RightVector * 0.45f, false, false);
 
@@ -129,36 +128,27 @@ namespace BlueLineLSPDFR
 
             if (_treatingPed != null && now >= _treatDoneAtMs)
             {
-                Ped pat = _treatingPed;
-                _treatingPed = null;
+                Ped pat = _treatingPed; _treatingPed = null;
                 if (_groundMedkit != null && _groundMedkit.Exists()) _groundMedkit.Delete();
                 _groundMedkit = null;
+                if (!Game.Player.Character.IsDead) Function.Call(Hash.CLEAR_PED_TASKS, Game.Player.Character.Handle);
 
-                if (!Game.Player.Character.IsDead)
-                    Function.Call(Hash.CLEAR_PED_TASKS, Game.Player.Character.Handle);
-
-                // Deduct 1 use from the multi-use Red Medic Bag
                 DutyAndTrunk.HeldFirstAidUses = Math.Max(0, DutyAndTrunk.HeldFirstAidUses - 1);
-                if (DutyAndTrunk.HeldFirstAidUses > 0)
-                {
-                    DutyAndTrunk.ReattachMedkitIfHolding();
-                }
+                if (DutyAndTrunk.HeldFirstAidUses > 0) DutyAndTrunk.ReattachMedkitIfHolding();
                 else
                 {
                     DutyAndTrunk.HoldingFirstAidKit = false;
-                    PoliceData.Notify("~y~[First Aid]~w~ Red Medic Bag is now empty — refill at Armory.");
+                    PoliceData.Notify("~y~[First Aid]~w~ Red Medic Bag is empty — refill at Armory.");
                 }
 
                 if (pat.Exists())
                 {
                     PedRecord rec = PoliceData.GetOrCreatePedRecord(pat);
                     rec.MedicalChecked = true;
-
                     if (pat.IsDead && rec.IsDoa)
                     {
-                        // Realistic DOA — body stays deceased, officer must call Coroner!
                         PoliceData.PlayBreathalyzerBeep(true);
-                        PoliceData.Notify("~r~[DOA]~w~ No pulse detected — subject is deceased! Request ~w~Coroner / ME~w~.");
+                        PoliceData.Notify("~r~[DOA]~w~ No pulse — subject is deceased! Request Coroner.");
                     }
                     else
                     {
@@ -168,7 +158,7 @@ namespace BlueLineLSPDFR
                         pat.BlockPermanentEvents = false;
                         pat.Task.Wander();
                         PoliceData.PlayRadioAck();
-                        PoliceData.Notify("~g~[First Aid]~w~ Subject stabilized! (" + DutyAndTrunk.HeldFirstAidUses + "/" + DutyAndTrunk.MaxBagUses + " bag uses left)");
+                        PoliceData.Notify("~g~[First Aid]~w~ Stabilized! (" + DutyAndTrunk.HeldFirstAidUses + "/" + DutyAndTrunk.MaxBagUses + " uses left)");
                     }
                 }
             }
@@ -184,8 +174,7 @@ namespace BlueLineLSPDFR
                         Function.Call(Hash.TASK_PLAY_ANIM, p.Handle, "mp_arresting", "idle", 8.0f, -8.0f, -1, 49, 0f, false, false, false);
                     PoliceData.Notify("~g~Suspect in Custody:~w~ " + PoliceData.GetOrCreatePedRecord(p).FullName);
                 }
-                if (!Game.Player.Character.IsDead)
-                    Function.Call(Hash.CLEAR_PED_TASKS, Game.Player.Character.Handle);
+                if (!Game.Player.Character.IsDead) Function.Call(Hash.CLEAR_PED_TASKS, Game.Player.Character.Handle);
             }
 
             if (_officerAnimEndMs > 0 && now >= _officerAnimEndMs)
@@ -227,26 +216,21 @@ namespace BlueLineLSPDFR
         public static void StopPed(Ped p)
         {
             if (p == null || !p.Exists() || p.IsDead) return;
-            PedRecord rec = PoliceData.GetOrCreatePedRecord(p);
-            PoliceData.LastInspectedPed = rec;
+            PedRecord rec = PoliceData.GetOrCreatePedRecord(p); PoliceData.LastInspectedPed = rec;
             if (rec.WillFleeOrFight && !IsCuffed(p))
             {
                 if (rec.IsArmed && PoliceData.Rng.Next(100) < 40)
                 {
                     p.Weapons.Give(rec.HiddenWeapon, 90, true, true);
                     Function.Call(Hash.TASK_COMBAT_PED, p.Handle, Game.Player.Character.Handle, 0, 16);
-                    PoliceData.Notify("~r~Suspect drew a weapon!");
-                    return;
+                    PoliceData.Notify("~r~Suspect drew a weapon!"); return;
                 }
-                p.Task.FleeFrom(Game.Player.Character);
-                PoliceData.Notify("~r~Suspect is fleeing on foot!");
-                return;
+                p.Task.FleeFrom(Game.Player.Character); PoliceData.Notify("~r~Suspect is fleeing on foot!"); return;
             }
             p.BlockPermanentEvents = true;
             Function.Call(Hash.CLEAR_PED_TASKS_IMMEDIATELY, p.Handle);
             Function.Call(Hash.TASK_HANDS_UP, p.Handle, 35000, Game.Player.Character.Handle, -1, false);
-            PlayRadioAnim();
-            UiRenderer.ShowDocuments(rec, null, 8000);
+            PlayRadioAnim(); UiRenderer.ShowDocuments(rec, null, 8000);
             PoliceData.Subtitle("~b~Officer:~w~ Stop right there! Keep your hands up!");
         }
 
@@ -266,9 +250,7 @@ namespace BlueLineLSPDFR
         public static void AskForPedID(Ped p)
         {
             if (p == null || !p.Exists()) return;
-            PedRecord rec = PoliceData.GetOrCreatePedRecord(p);
-            PoliceData.LastInspectedPed = rec;
-            PoliceData.PlatesRunCount++;
+            PedRecord rec = PoliceData.GetOrCreatePedRecord(p); PoliceData.LastInspectedPed = rec; PoliceData.PlatesRunCount++;
             if (LoadAnimDict("mp_common", 300) && !IsCuffed(p) && !p.IsDead)
             {
                 Function.Call(Hash.TASK_PLAY_ANIM, p.Handle, "mp_common", "givetake1_a", 8.0f, -8.0f, 1500, 48, 0f, false, false, false);
@@ -285,19 +267,14 @@ namespace BlueLineLSPDFR
         public static void ToggleCuffPed(Ped p)
         {
             if (p == null || !p.Exists() || p.IsDead) return;
-            PedRecord rec = PoliceData.GetOrCreatePedRecord(p);
-            PoliceData.LastInspectedPed = rec;
+            PedRecord rec = PoliceData.GetOrCreatePedRecord(p); PoliceData.LastInspectedPed = rec;
             if (IsCuffed(p))
             {
-                CuffedPeds.Remove(p.Handle);
-                Function.Call(Hash.SET_ENABLE_HANDCUFFS, p.Handle, false);
-                Function.Call(Hash.CLEAR_PED_TASKS, p.Handle);
-                if (EscortedPed == p) EscortedPed = null;
-                PoliceData.Notify("~y~Suspect uncuffed:~w~ " + rec.FullName);
-                return;
+                CuffedPeds.Remove(p.Handle); Function.Call(Hash.SET_ENABLE_HANDCUFFS, p.Handle, false);
+                Function.Call(Hash.CLEAR_PED_TASKS, p.Handle); if (EscortedPed == p) EscortedPed = null;
+                PoliceData.Notify("~y~Suspect uncuffed:~w~ " + rec.FullName); return;
             }
-            Ped player = Game.Player.Character; EscortedPed = null;
-            p.BlockPermanentEvents = true; p.Weapons.RemoveAll();
+            Ped player = Game.Player.Character; EscortedPed = null; p.BlockPermanentEvents = true; p.Weapons.RemoveAll();
             if (!player.IsInVehicle() && LoadAnimDict("mp_arrest_paired", 400))
             {
                 player.Position = p.Position - p.ForwardVector * 0.72f; player.Heading = p.Heading;
@@ -323,8 +300,7 @@ namespace BlueLineLSPDFR
             if (EscortedPed == p)
             {
                 EscortedPed = null; Function.Call(Hash.CLEAR_PED_TASKS, p.Handle);
-                if (LoadAnimDict("mp_arresting", 300))
-                    Function.Call(Hash.TASK_PLAY_ANIM, p.Handle, "mp_arresting", "idle", 8.0f, -8.0f, -1, 49, 0f, false, false, false);
+                if (LoadAnimDict("mp_arresting", 300)) Function.Call(Hash.TASK_PLAY_ANIM, p.Handle, "mp_arresting", "idle", 8.0f, -8.0f, -1, 49, 0f, false, false, false);
                 PoliceData.Notify("~y~Stopped escorting suspect.");
             }
             else { EscortedPed = p; PoliceData.Notify("~b~Escorting suspect.~w~ Walk to cruiser or Yellow Cell Indicator."); }
@@ -341,18 +317,15 @@ namespace BlueLineLSPDFR
             int seatIndex = useRight ? 2 : 1; int doorIndex = useRight ? 3 : 2;
             Function.Call(Hash.SET_VEHICLE_DOOR_OPEN, cruiser.Handle, doorIndex, false, false);
             Function.Call(Hash.TASK_ENTER_VEHICLE, p.Handle, cruiser.Handle, 9500, seatIndex, 1.2f, 1, 0);
-            if (!Game.Player.Character.IsInVehicle())
-                Function.Call(Hash.TASK_TURN_PED_TO_FACE_ENTITY, Game.Player.Character.Handle, cruiser.Handle, 1500);
-            _loadingPed = p; _loadingCruiser = cruiser; _loadingSeat = seat;
-            _loadingDoorIndex = doorIndex; _loadingTimeoutMs = Game.GameTime + 10000;
+            if (!Game.Player.Character.IsInVehicle()) Function.Call(Hash.TASK_TURN_PED_TO_FACE_ENTITY, Game.Player.Character.Handle, cruiser.Handle, 1500);
+            _loadingPed = p; _loadingCruiser = cruiser; _loadingSeat = seat; _loadingDoorIndex = doorIndex; _loadingTimeoutMs = Game.GameTime + 10000;
             PoliceData.Subtitle("~b~Officer:~w~ Watch your head, step inside the back seat.");
         }
 
         public static void SearchPed(Ped p)
         {
             if (p == null || !p.Exists()) return;
-            PedRecord rec = PoliceData.GetOrCreatePedRecord(p);
-            PoliceData.LastInspectedPed = rec; rec.Searched = true;
+            PedRecord rec = PoliceData.GetOrCreatePedRecord(p); PoliceData.LastInspectedPed = rec; rec.Searched = true;
             Ped player = Game.Player.Character;
             if (!player.IsInVehicle())
             {
@@ -374,8 +347,7 @@ namespace BlueLineLSPDFR
         public static void SearchVehicle(Vehicle v)
         {
             if (v == null || !v.Exists()) { PoliceData.Notify("~y~No vehicle nearby."); return; }
-            VehicleRecord vrec = PoliceData.GetOrCreateVehicleRecord(v);
-            PoliceData.LastInspectedVehicle = vrec; vrec.Searched = true;
+            VehicleRecord vrec = PoliceData.GetOrCreateVehicleRecord(v); PoliceData.LastInspectedVehicle = vrec; vrec.Searched = true;
             Ped player = Game.Player.Character;
             if (!player.IsInVehicle() && LoadAnimDict("mini@repair", 300))
             {
@@ -410,8 +382,7 @@ namespace BlueLineLSPDFR
         {
             if (p == null || !p.Exists()) return;
             PedRecord rec = PoliceData.GetOrCreatePedRecord(p);
-            CuffedPeds.Remove(p.Handle);
-            if (EscortedPed == p) EscortedPed = null;
+            CuffedPeds.Remove(p.Handle); if (EscortedPed == p) EscortedPed = null;
             PoliceData.FileReport(new CaseReport
             {
                 OfficerName = PoliceData.OfficerName, SubjectName = rec.FullName, SubjectDOB = rec.DOB,
@@ -427,13 +398,8 @@ namespace BlueLineLSPDFR
             NativeMenu menu = new NativeMenu("Suspect & Evidence", "Policing & Medical");
             pool.Add(menu);
 
-            NativeItem treatItem = new NativeItem("~g~First Aid: Treat Subject (Red Bag)", "Checks pulse — realistic DOA or revive!");
-            treatItem.Activated += (s, e) =>
-            {
-                Ped pat = FindNearestWoundedCivilian(4.0f);
-                if (pat != null) { menu.Visible = false; TreatCivilianWithFirstAid(pat); }
-                else PoliceData.Notify("~y~No injured/downed civilian within 4m.");
-            };
+            NativeItem treatItem = new NativeItem("~g~First Aid: Treat Subject (Red Bag)", "Multi-use — realistic DOA or revive!");
+            treatItem.Activated += (s, e) => { Ped pat = FindNearestWoundedCivilian(4.0f); if (pat != null) { menu.Visible = false; TreatCivilianWithFirstAid(pat); } else PoliceData.Notify("~y~No injured/downed civilian within 4m."); };
             menu.Add(treatItem);
 
             NativeItem stopItem = new NativeItem("Stop Ped / Hands Up", "Freeze nearest ped.");
