@@ -122,8 +122,8 @@ namespace BlueLineLSPDFR
             if (CallBlip != null && CallBlip.Exists()) CallBlip.Delete();
             CallBlip = World.CreateBlip(CallLocation);
             CallBlip.Color = BlipColor.Red;
-            CallBlip.IsRouteVisible = true;
             CallBlip.Name = CallTitle;
+            Function.Call(Hash.SET_BLIP_ROUTE, CallBlip.Handle, true);
 
             PoliceData.PlayRadioBeep();
             PoliceData.Notify("~b~[DISPATCH]~w~ " + PoliceData.Callsign + " en route to " + CallTitle + ".");
@@ -144,7 +144,7 @@ namespace BlueLineLSPDFR
 
                 for (int i = 0; i < 2; i++)
                 {
-                    Ped s = World.CreateRandomPed(CallLocation + new Vector3(i * 2.5f, 2f, 0f));
+                    Ped s = Ped.CreateRandom(CallLocation + new Vector3(i * 2.5f, 2f, 0f));
                     if (s != null && s.Exists())
                     {
                         PoliceData.GetOrCreatePedRecord(s, true, true);
@@ -167,7 +167,7 @@ namespace BlueLineLSPDFR
                 if (car != null && car.Exists())
                 {
                     CallVehicles.Add(car);
-                    Ped drv = World.CreateRandomPed(CallLocation + new Vector3(2f, 0f, 0f));
+                    Ped drv = Ped.CreateRandom(CallLocation + new Vector3(2f, 0f, 0f));
                     if (drv != null && drv.Exists())
                     {
                         drv.SetIntoVehicle(car, VehicleSeat.Driver);
@@ -185,12 +185,12 @@ namespace BlueLineLSPDFR
             }
             else if (ActiveType == CalloutType.ShotsFired)
             {
-                Ped victim = World.CreateRandomPed(CallLocation);
+                Ped victim = Ped.CreateRandom(CallLocation);
                 if (victim != null && victim.Exists()) victim.Kill();
 
                 for (int i = 0; i < 2; i++)
                 {
-                    Ped gunman = World.CreateRandomPed(CallLocation + new Vector3(3f + i * 2f, -2f, 0f));
+                    Ped gunman = Ped.CreateRandom(CallLocation + new Vector3(3f + i * 2f, -2f, 0f));
                     if (gunman != null && gunman.Exists())
                     {
                         PoliceData.GetOrCreatePedRecord(gunman, true, true);
@@ -206,7 +206,7 @@ namespace BlueLineLSPDFR
             }
             else if (ActiveType == CalloutType.NarcoticsDeal)
             {
-                Ped dealer = World.CreateRandomPed(CallLocation);
+                Ped dealer = Ped.CreateRandom(CallLocation);
                 if (dealer != null && dealer.Exists())
                 {
                     PedRecord rec = PoliceData.GetOrCreatePedRecord(dealer, true, false);
