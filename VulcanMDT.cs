@@ -77,7 +77,7 @@ namespace BlueLineLSPDFR
         private static void RebuildDashboard()
         {
             MainMdtMenu.Clear();
-            MainMdtMenu.Subtitle = string.Format("Stops:{0} | Plates:{1} | ALPR:{2} | Arrests:{3}",
+            MainMdtMenu.Name = string.Format("Stops:{0} | Plates:{1} | ALPR:{2} | Arrests:{3}",
                 PoliceData.StopsCount, PoliceData.PlatesRunCount, PoliceData.AlprHitsCount, PoliceData.ArrestsCount);
 
             NativeItem callStatus = new NativeItem("Active Call: " + Callouts.CallTitle, Callouts.CallDetails);
@@ -236,7 +236,7 @@ namespace BlueLineLSPDFR
         {
             _reportBuilderMenu.Clear();
             string subName = PoliceData.LastInspectedPed != null ? PoliceData.LastInspectedPed.FullName : "Unknown Subject";
-            _reportBuilderMenu.Subtitle = "Subject: " + subName;
+            _reportBuilderMenu.Name = "Subject: " + subName;
 
             NativeListItem<string> outcomeList = new NativeListItem<string>("Outcome", "Use Left/Right to choose disposition.",
                 new string[] { "Warning", "Citation", "Arrest" });
