@@ -61,7 +61,7 @@ namespace BlueLineLSPDFR
         {
             if (PartnerPed == null || !PartnerPed.Exists())
             {
-                PoliceData.Notify("~y~Spawn your partner first from Partner & Backup Menu.");
+                PoliceData.Notify("~y~Spawn your partner first from Backup & Units.");
                 return;
             }
             if (TrafficStopAndALPR.TargetVehicle == null || !TrafficStopAndALPR.TargetVehicle.Exists())
@@ -70,11 +70,11 @@ namespace BlueLineLSPDFR
                 return;
             }
             PartnerWaiting = false;
-            Vector3 windowPos = TrafficStopAndALPR.TargetVehicle.Position - TrafficStopAndALPR.TargetVehicle.RightVector * 1.8f;
+            Vector3 windowPos = TrafficStopAndALPR.TargetVehicle.Position + TrafficStopAndALPR.TargetVehicle.RightVector * 1.9f;
             if (PartnerPed.IsInVehicle()) PartnerPed.Task.LeaveVehicle(LeaveVehicleFlags.LeaveDoorOpen);
             Function.Call(Hash.TASK_GO_TO_COORD_ANY_MEANS, PartnerPed.Handle, windowPos.X, windowPos.Y, windowPos.Z, 2.0f, 0, false, 786603, 0f);
             TrafficStopAndALPR.AskForIDAndExplain();
-            PoliceData.Notify("~b~[Deputy Van]~w~ \"I've got the driver, Sergeant. Running their info now.\"");
+            PoliceData.Notify("~b~[Deputy Van]~w~ \"I've got the passenger side, Sergeant.\"");
         }
 
         public static void PartnerSearchSuspect(Ped target)
@@ -144,8 +144,29 @@ namespace BlueLineLSPDFR
         public static void DispatchService(ServiceRole role, int codeLevel = 3)
         {
             Ped player = Game.Player.Character;
-            Vector3 roadSpawn = World.GetNextPositionOnStreet(player.Position + player.ForwardVector * -65f);
-            if (roadSpawn == Vector3.Zero) roadSpawn = player.Position - player.ForwardVector * 45f;
+            Vehicle cruiser = DutyAndTrunk.GetPlayerPatrolVehicle();
+            Vector3 refPos = (cruiser != null && cruiser.Exists()) ? cruiser.Position : player.Position;
+            Vector3 refFwd = (cruiser != null && cruiser.Exists()) ? cruiser.ForwardVector : player.ForwardVector;
+
+            // Spawn along the road behind the player facing the same direction
+            Vector3 spawnProbe = refPos - refFwd * 60f;
+            OutputArgument sPos = new OutputArgument();
+            OutputArgument sHdg = new OutputArgument();
+            Vector3 roadSpawn;
+            float roadHeading;
+            if (Function.Call<bool>(Hash.GET_CLOSEST_VEHICLE_NODE_WITH_HEADING, spawnProbe.X, spawnProbe.Y, spawnProbe.Z, sPos, sHdg, 1, 3.0f, 0))
+            {
+                roadSpawn = sPos.GetResult<Vector3>();
+                roadHeading = sHdg.GetResult<float>();
+                double rad = roadHeading * (Math.PI / 180.0);
+                Vector3 nodeFwd = new Vector3(-(float)Math.Sin(rad), (float)Math.Cos(rad), 0f);
+                if (Vector3.Dot(refFwd, nodeFwd) < 0f) roadHeading = (roadHeading + 180f) % 360f;
+            }
+            else
+            {
+                roadSpawn = refPos - refFwd * 45f;
+                roadHeading = player.Heading;
+            }
 
             VehicleHash vHash = VehicleHash.Sheriff;
             PedHash pHash = PedHash.Sheriff01SMY;
@@ -193,12 +214,12 @@ namespace BlueLineLSPDFR
             vm.Request(600);
             pm.Request(600);
 
-            Vehicle veh = World.CreateVehicle(vm, roadSpawn, player.Heading);
+            Vehicle veh = World.CreateVehicle(vm, roadSpawn, roadHeading);
             if (veh == null || !veh.Exists()) return;
             veh.IsPersistent = true;
             if (codeLevel >= 2) veh.IsSirenActive = true;
 
-            Ped driver = World.CreatePed(pm, roadSpawn + new Vector3(1f, 0f, 0f), player.Heading);
+            Ped driver = World.CreatePed(pm, roadSpawn + new Vector3(1f, 0f, 0f), roadHeading);
             if (driver == null || !driver.Exists()) { veh.Delete(); return; }
             driver.IsPersistent = true;
             driver.SetIntoVehicle(veh, VehicleSeat.Driver);
@@ -209,10 +230,13 @@ namespace BlueLineLSPDFR
             }
 
             Entity targetEnt = FindTargetForService(role);
-            Vector3 dest = targetEnt != null && targetEnt.Exists() ? targetEnt.Position : player.Position - player.ForwardVector * 8f;
+            // Stage neatly inline BEHIND the player's cruiser (never sideways across the street!)
+            Vector3 stagePos = (targetEnt != null && targetEnt.Exists())
+                ? targetEnt.Position - refFwd * 10f
+                : refPos - refFwd * 11f;
 
-            Function.Call(Hash.TASK_VEHICLE_DRIVE_TO_COORD_LONGRANGE, driver.Handle, veh.Handle,
-                dest.X, dest.Y, dest.Z, codeLevel == 3 ? 28f : 18f, codeLevel == 3 ? 786468 : 786603, 10f);
+            Function.Call(Hash.TASK_VEHICLE_PARK, driver.Handle, veh.Handle,
+                stagePos.X, stagePos.Y, stagePos.Z, roadHeading, 0, 12f, true);
 
             Blip b = veh.AddBlip();
             b.Color = bColor;
@@ -294,7 +318,7 @@ namespace BlueLineLSPDFR
                     PoliceData.Notify("~r~Deputy Van is down! Calling EMS!");
                     DismissPartner();
                 }
-                else if (Game.GameTime - _lastPartnerTick > 600 && !PartnerWaiting)
+                else if (Game.GameTime - _lastPartnerTick > 650 && !PartnerWaiting)
                 {
                     _lastPartnerTick = Game.GameTime;
                     Ped player = Game.Player.Character;
@@ -343,7 +367,7 @@ namespace BlueLineLSPDFR
                 Vector3 goal = (u.TargetEntity != null && u.TargetEntity.Exists()) ? u.TargetEntity.Position : me.Position;
                 float dist = u.Veh.Position.DistanceTo(goal);
 
-                if (!u.Arrived && (dist < 18f || (Game.GameTime - u.SpawnTime > 22000 && dist < 35f)))
+                if (!u.Arrived && (dist < 18f || (Game.GameTime - u.SpawnTime > 22000 && dist < 32f)))
                 {
                     u.Arrived = true;
                     u.Veh.IsSirenActive = false;
@@ -411,7 +435,9 @@ namespace BlueLineLSPDFR
             else if (u.Role == ServiceRole.PatrolBackup)
             {
                 u.CrewPed.BlockPermanentEvents = false;
-                PoliceData.Notify("~b~[Backup]~w~ Officer on scene assisting.");
+                Vector3 watchSpot = Game.Player.Character.Position - Game.Player.Character.ForwardVector * 3.5f + Game.Player.Character.RightVector * 2.2f;
+                Function.Call(Hash.TASK_GO_TO_COORD_ANY_MEANS, u.CrewPed.Handle, watchSpot.X, watchSpot.Y, watchSpot.Z, 1.5f, 0, false, 786603, 0f);
+                PoliceData.Notify("~b~[Backup]~w~ Unit staged behind your cruiser.");
             }
         }
 
@@ -429,10 +455,10 @@ namespace BlueLineLSPDFR
 
         public static NativeMenu BuildMenu(ObjectPool pool)
         {
-            NativeMenu menu = new NativeMenu("Partner, Backup & Services", "NPCAI & Dispatch Controls");
+            NativeMenu menu = new NativeMenu("Backup & Units", "Partner & Dispatch Controls");
             pool.Add(menu);
 
-            NativeItem spawnPartner = new NativeItem("Partner: Spawn / Recall Deputy Van", "Spawns your AI partner in full gear.");
+            NativeItem spawnPartner = new NativeItem("Partner: Spawn Deputy Van", "Spawns your AI partner in full gear.");
             spawnPartner.Activated += (s, e) => SpawnPartner();
             menu.Add(spawnPartner);
 
@@ -440,7 +466,7 @@ namespace BlueLineLSPDFR
             waitPartner.CheckboxChanged += (s, e) => PartnerWaiting = waitPartner.Checked;
             menu.Add(waitPartner);
 
-            NativeItem writeRep = new NativeItem("Partner: Write Arrest Report in MDT", "Order Deputy Van to auto-write charges & narrative.");
+            NativeItem writeRep = new NativeItem("Partner: Write MDT Report", "Deputy Van files arrest report.");
             writeRep.Activated += (s, e) => PartnerWriteReport();
             menu.Add(writeRep);
 
@@ -448,35 +474,35 @@ namespace BlueLineLSPDFR
             dismissPartner.Activated += (s, e) => DismissPartner();
             menu.Add(dismissPartner);
 
-            NativeItem callBackup = new NativeItem("Backup: Patrol Unit (Code 3)", "Dispatch sheriff backup to your scene.");
+            NativeItem callBackup = new NativeItem("Backup: Patrol Unit (Code 3)", "Stages behind your cruiser.");
             callBackup.Activated += (s, e) => DispatchService(ServiceRole.PatrolBackup, 3);
             menu.Add(callBackup);
 
-            NativeItem callEms = new NativeItem("Service: EMS Paramedics", "Send ambulance to treat/revive downed peds.");
+            NativeItem callEms = new NativeItem("Service: EMS Paramedics", "Send ambulance to treat/revive peds.");
             callEms.Activated += (s, e) => DispatchService(ServiceRole.EMS, 3);
             menu.Add(callEms);
 
-            NativeItem callFire = new NativeItem("Service: Fire Engine (SAFD)", "Dispatch fire truck to extinguish vehicle fires.");
+            NativeItem callFire = new NativeItem("Service: Fire Engine (SAFD)", "Extinguish vehicle fires.");
             callFire.Activated += (s, e) => DispatchService(ServiceRole.FireDept, 3);
             menu.Add(callFire);
 
-            NativeItem callCoroner = new NativeItem("Service: Coroner / Medical Examiner", "Recover DOA bodies from scene.");
+            NativeItem callCoroner = new NativeItem("Service: Coroner / ME", "Recover DOA bodies from scene.");
             callCoroner.Activated += (s, e) => DispatchService(ServiceRole.Coroner, 1);
             menu.Add(callCoroner);
 
-            NativeItem callTow = new NativeItem("Service: Flatbed Tow Truck", "Impound & clear nearest abandoned/stopped vehicle.");
+            NativeItem callTow = new NativeItem("Service: Flatbed Tow Truck", "Impound stopped/abandoned car.");
             callTow.Activated += (s, e) => DispatchService(ServiceRole.TowTruck, 1);
             menu.Add(callTow);
 
-            NativeItem nudgeTow = new NativeItem("Tow Failsafe: Nudge Stuck Tow Truck", "Nudge tow AI if stuck on a pole.");
+            NativeItem nudgeTow = new NativeItem("Tow Failsafe: Nudge Truck", "Unstick tow AI if caught.");
             nudgeTow.Activated += (s, e) => NudgeStuckTowTruck();
             menu.Add(nudgeTow);
 
-            NativeItem callTransport = new NativeItem("Service: Prisoner Transport", "Unit picks up cuffed suspect & books at jail.");
+            NativeItem callTransport = new NativeItem("Service: Prisoner Transport", "Picks up cuffed suspect & books.");
             callTransport.Activated += (s, e) => DispatchService(ServiceRole.Transport, 2);
             menu.Add(callTransport);
 
-            NativeListItem<string> trafficCtrl = new NativeListItem<string>("Traffic Control", "Adjust nearby traffic speed/flow.",
+            NativeListItem<string> trafficCtrl = new NativeListItem<string>("Traffic Control", "Adjust nearby traffic speed.",
                 new string[] { "Resume Normal", "Slow Traffic", "Stop Traffic" });
             trafficCtrl.Activated += (s, e) =>
             {
