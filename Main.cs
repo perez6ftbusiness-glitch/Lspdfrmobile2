@@ -81,7 +81,7 @@ namespace BlueLineLSPDFR
         {
             menu.Offset = new PointF(175f, 80f);
             menu.Width = 420f;
-            menu.Banner = new ScaledRectangle(PointF.Empty, new SizeF(420f, 100f), Color.FromArgb(245, 14, 20, 32));
+            menu.Banner = new ScaledRectangle(PointF.Empty, new SizeF(420f, 100f)) { Color = Color.FromArgb(245, 14, 20, 32) };
             if (menu.BannerText != null)
             {
                 menu.BannerText.Font = GTA.UI.Font.ChaletComprimeCologne;
