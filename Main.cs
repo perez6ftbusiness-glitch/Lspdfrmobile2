@@ -5,6 +5,7 @@ using GTA;
 using GTA.Math;
 using GTA.Native;
 using LemonUI;
+using LemonUI.Elements;
 using LemonUI.Menus;
 
 namespace BlueLineLSPDFR
@@ -37,7 +38,7 @@ namespace BlueLineLSPDFR
 
             DutyAndTrunk.InitializeBlips();
 
-            _mainMenu = new NativeMenu("BlueLine LSPDFR", PoliceData.Callsign + " | iPad Portable");
+            _mainMenu = new NativeMenu("BLUELINE PATROL", PoliceData.Callsign + " | iPad Portable");
             _dutyMenu = DutyAndTrunk.BuildMenu(_pool);
             _stopMenu = TrafficStopAndALPR.BuildMenu(_pool);
             _suspectMenu = SuspectAndEvidence.BuildMenu(_pool);
@@ -53,12 +54,38 @@ namespace BlueLineLSPDFR
             _backupMenu.Parent = _mainMenu;
             _calloutMenu.Parent = _mainMenu;
 
-            LinkSubmenu("Duty & Trunk Arsenal", "10-41/42, Uniforms, Cruisers, Vest/AR-15 & Tourniquet", _dutyMenu);
-            LinkSubmenu("Traffic Stop & ALPR", "Pullovers, Felony Stop, Questioning & Driver Story", _stopMenu);
-            LinkSubmenu("Suspect & Evidence", "Stop Ped, Cuff, Escort, Search & Fentanyl Field Test", _suspectMenu);
-            LinkSubmenu("Partner, Backup & Services", "Deputy Van AI, Code 3 Backup, EMS, Fire, Coroner, Tow", _backupMenu);
-            LinkSubmenu("Dispatch Callouts", "Accept, Request or Clear 911 Callouts", _calloutMenu);
-            LinkSubmenu("Vulcan MDT", "Records, ALPR Alerts, Penal Code Builder & Court Docket", VulcanMDT.MainMdtMenu);
+            // Modern dark slate theme + shifted clear of Keypad & L3+R3 on iPad
+            StyleMenu(_mainMenu);
+            StyleMenu(_dutyMenu);
+            StyleMenu(_stopMenu);
+            StyleMenu(_suspectMenu);
+            StyleMenu(_backupMenu);
+            StyleMenu(_calloutMenu);
+
+            LinkSubmenu("Duty & Trunk Arsenal", "10-41/42, Uniforms, Cruisers, Vest & Tourniquet", _dutyMenu);
+            LinkSubmenu("Traffic Stop & ALPR", "Parallel curb stops, felony stop & questioning", _stopMenu);
+            LinkSubmenu("Suspect & Evidence", "Stop ped, cuff, escort, search & field test", _suspectMenu);
+            LinkSubmenu("Backup & Units", "Deputy Van AI, Code 3, EMS, Fire, Coroner, Tow", _backupMenu);
+            LinkSubmenu("Dispatch Callouts", "Accept, trigger or clear 911 callouts", _calloutMenu);
+
+            NativeItem mdtItem = new NativeItem("Vulcan MDT Tablet", "Open dark-mode records, ALPR, report & docket UI.");
+            mdtItem.Activated += (s, e) =>
+            {
+                _mainMenu.Visible = false;
+                VulcanMDT.Open(0);
+            };
+            _mainMenu.Add(mdtItem);
+        }
+
+        private void StyleMenu(NativeMenu menu)
+        {
+            menu.Offset = new PointF(175f, 80f);
+            menu.Width = 420f;
+            menu.Banner = new ScaledRectangle(PointF.Empty, new SizeF(420f, 100f), Color.FromArgb(245, 14, 20, 32));
+            if (menu.BannerText != null)
+            {
+                menu.BannerText.Font = GTA.UI.Font.ChaletComprimeCologne;
+            }
         }
 
         private void LinkSubmenu(string title, string desc, NativeMenu target)
@@ -78,6 +105,26 @@ namespace BlueLineLSPDFR
             _pool.Process();
             VulcanMDT.Process();
 
+            if (!VulcanMDT.IsVisible)
+            {
+                Ped pl = Game.Player.Character;
+                bool inCruiser = pl.IsInVehicle() && pl.CurrentVehicle != null
+                    && pl.CurrentVehicle.ClassType == VehicleClass.Emergency
+                    && TrafficStopAndALPR.AlprEnabled;
+
+                UiRenderer.DrawPatrolHud(
+                    PoliceData.OnDuty,
+                    PoliceData.Callsign,
+                    Callouts.CallTitle,
+                    Callouts.PendingType != CalloutType.None,
+                    PoliceData.IsOfficerBleeding,
+                    inCruiser,
+                    TrafficStopAndALPR.LastAlprPlate,
+                    TrafficStopAndALPR.LastAlprModel,
+                    TrafficStopAndALPR.LastAlprStatus,
+                    TrafficStopAndALPR.LastAlprLevel);
+            }
+
             if (PoliceData.TrafficDensityOverride >= 0f)
             {
                 Function.Call(Hash.SET_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME, PoliceData.TrafficDensityOverride);
@@ -86,10 +133,11 @@ namespace BlueLineLSPDFR
 
             HandleTouchAndControllerInputs();
 
-            if (Game.GameTime - _lastSlowTick >= 250)
+            // 350ms throttled tick for cooler M5 iPad thermals
+            if (Game.GameTime - _lastSlowTick >= 350)
             {
                 _lastSlowTick = Game.GameTime;
-                DutyAndTrunk.UpdateMedicalTick(250);
+                DutyAndTrunk.UpdateMedicalTick(350);
                 TrafficStopAndALPR.TickSlow();
                 SuspectAndEvidence.TickSlow();
                 PartnerAndBackup.TickSlow();
@@ -103,7 +151,7 @@ namespace BlueLineLSPDFR
 
         private void HandleTouchAndControllerInputs()
         {
-            // F7 toggles the Main BlueLine Menu (supports both holds and fast touch taps)
+            // F7 toggles Main BlueLine Menu (or closes Vulcan MDT tablet if open)
             short f7State = GetAsyncKeyState(VK_F7);
             bool f7Down = (f7State & 0x8000) != 0;
             bool f7Tapped = (f7State & 0x0001) != 0;
@@ -117,6 +165,7 @@ namespace BlueLineLSPDFR
             }
             _f7WasDown = f7Down;
 
+            if (VulcanMDT.IsVisible) return;
             if (Game.GameTime - _lastInputMs < 280) return;
 
             Ped player = Game.Player.Character;
@@ -143,7 +192,7 @@ namespace BlueLineLSPDFR
             {
                 _lastInputMs = Game.GameTime;
                 if (PoliceData.OnDuty)
-                    VulcanMDT.MainMdtMenu.Visible = true;
+                    VulcanMDT.Toggle();
                 else
                     PoliceData.Notify("~y~Go 10-41 On Duty first to access Vulcan MDT.");
                 return;
@@ -204,6 +253,8 @@ namespace BlueLineLSPDFR
 
         private void DrawStationMarkersAndPrompts()
         {
+            if (VulcanMDT.IsVisible) return;
+
             Ped player = Game.Player.Character;
             StationLocation nearest = DutyAndTrunk.GetNearestStation(player.Position);
             if (nearest != null)
@@ -211,7 +262,7 @@ namespace BlueLineLSPDFR
                 float d = player.Position.DistanceTo(nearest.Position);
                 if (d < 28f)
                 {
-                    World.DrawMarker(MarkerType.VerticalCylinder, nearest.Position - Vector3.WorldUp * 0.95f,
+                    World.DrawMarker(MarkerType.Cylinder, nearest.Position - Vector3.WorldUp * 0.95f,
                         Vector3.Zero, Vector3.Zero, new Vector3(1.5f, 1.5f, 0.9f), Color.FromArgb(140, 0, 120, 255));
                     if (d < 3.5f && !IsAnyMenuOpen())
                     {
@@ -226,7 +277,7 @@ namespace BlueLineLSPDFR
             }
             else if (PoliceData.OnDuty && PoliceData.IsOfficerBleeding && !IsAnyMenuOpen())
             {
-                PoliceData.ShowHelpThisFrame("~r~BLEEDING:~w~ Tap ~b~F7~w~ → Duty/Trunk to apply ~g~CAT Tourniquet~w~!");
+                PoliceData.ShowHelpThisFrame("~r~BLEEDING:~w~ Tap ~b~F7~w~ -> Duty/Trunk to apply ~g~CAT Tourniquet~w~!");
             }
         }
 
@@ -234,13 +285,13 @@ namespace BlueLineLSPDFR
         {
             if (IsAnyMenuOpen())
             {
+                VulcanMDT.Close();
                 _mainMenu.Visible = false;
                 _dutyMenu.Visible = false;
                 _stopMenu.Visible = false;
                 _suspectMenu.Visible = false;
                 _backupMenu.Visible = false;
                 _calloutMenu.Visible = false;
-                VulcanMDT.MainMdtMenu.Visible = false;
             }
             else
             {
@@ -250,9 +301,9 @@ namespace BlueLineLSPDFR
 
         private bool IsAnyMenuOpen()
         {
-            return _mainMenu.Visible || _dutyMenu.Visible || _stopMenu.Visible ||
-                   _suspectMenu.Visible || _backupMenu.Visible || _calloutMenu.Visible ||
-                   VulcanMDT.MainMdtMenu.Visible;
+            return VulcanMDT.IsVisible || _mainMenu.Visible || _dutyMenu.Visible ||
+                   _stopMenu.Visible || _stopMenu.Visible || _suspectMenu.Visible ||
+                   _backupMenu.Visible || _calloutMenu.Visible;
         }
 
         private void OnAborted(object sender, EventArgs e)
