@@ -15,7 +15,6 @@ namespace BlueLineLSPDFR
     {
         public string Name;
         public Vector3 Position;     // Blue Office / Desk marker
-        public Vector3 OutsideSpawn; // Guaranteed solid outdoor ground for Fast-Travel
         public Vector3 InteriorPos;  // MLO interior center
         public Vector3 ArmorySpot;   // Red Armory marker
         public Vector3 CellSpot;     // Yellow Cell Booking marker
@@ -31,6 +30,7 @@ namespace BlueLineLSPDFR
         public float Heading;
         public string Scenario;
         public bool Female;
+        public bool IsSitting;
     }
 
     public static class DutyAndTrunk
@@ -40,20 +40,18 @@ namespace BlueLineLSPDFR
             new StationLocation
             {
                 Name = "Paleto Bay Sheriff's Office",
-                Position = new Vector3(-447.6f, 6014.4f, 31.7f),
-                OutsideSpawn = new Vector3(-453.0f, 6019.0f, 31.3f), // Always solid concrete outside!
+                Position = new Vector3(-447.6f, 6014.4f, 31.7f),     // Reception desk
                 InteriorPos = new Vector3(-443.8f, 6012.2f, 31.7f),
-                ArmorySpot = new Vector3(-442.2f, 6010.0f, 31.7f),
-                CellSpot = new Vector3(-444.5f, 6013.5f, 31.7f),     // Moved out of cactus bushes
-                CellInside = new Vector3(-442.5f, 6015.5f, 31.7f),
-                GarageSpawn = new Vector3(-457.5f, 6001.5f, 31.3f),
+                ArmorySpot = new Vector3(-440.0f, 5991.3f, 31.7f),   // Exact red bag table (Screenshot 3)
+                CellSpot = new Vector3(-428.9f, 5996.8f, 31.7f),     // Exact cells door (Screenshot 2)
+                CellInside = new Vector3(-427.2f, 5998.6f, 31.7f),   // Inside barred cell ahead
+                GarageSpawn = new Vector3(-457.5f, 6001.5f, 31.3f),  // Exact white parking stall (Screenshot 6)
                 GarageHeading = 315f
             },
             new StationLocation
             {
                 Name = "Rockford Hills Police Station",
                 Position = new Vector3(-561.4f, -135.2f, 38.0f),
-                OutsideSpawn = new Vector3(-561.4f, -135.2f, 38.0f),
                 InteriorPos = Vector3.Zero,
                 ArmorySpot = new Vector3(-557.2f, -130.5f, 38.0f),
                 CellSpot = new Vector3(-564.0f, -132.0f, 38.0f),
@@ -65,7 +63,6 @@ namespace BlueLineLSPDFR
             {
                 Name = "Vinewood Police Station",
                 Position = new Vector3(639.8f, 1.8f, 82.8f),
-                OutsideSpawn = new Vector3(639.8f, 1.8f, 82.8f),
                 InteriorPos = Vector3.Zero,
                 ArmorySpot = new Vector3(642.5f, 5.2f, 82.8f),
                 CellSpot = new Vector3(636.0f, 4.5f, 82.8f),
@@ -77,7 +74,6 @@ namespace BlueLineLSPDFR
             {
                 Name = "Vespucci Police Station",
                 Position = new Vector3(-1108.1f, -845.2f, 19.3f),
-                OutsideSpawn = new Vector3(-1108.1f, -845.2f, 19.3f),
                 InteriorPos = Vector3.Zero,
                 ArmorySpot = new Vector3(-1103.5f, -841.0f, 19.3f),
                 CellSpot = new Vector3(-1112.0f, -848.0f, 19.3f),
@@ -89,7 +85,6 @@ namespace BlueLineLSPDFR
             {
                 Name = "Sandy Shores Sheriff's Office",
                 Position = new Vector3(1851.5f, 3683.8f, 34.2f),
-                OutsideSpawn = new Vector3(1849.5f, 3680.5f, 34.2f),
                 InteriorPos = new Vector3(1854.25f, 3686.74f, 34.2f),
                 ArmorySpot = new Vector3(1857.2f, 3689.5f, 34.2f),
                 CellSpot = new Vector3(1852.0f, 3689.5f, 34.2f),
@@ -102,9 +97,7 @@ namespace BlueLineLSPDFR
         public static Vehicle CurrentPatrolVehicle = null;
         private static int _tourniquetRemainingMs = 0;
         private static int _lastInteriorCheckMs = 0;
-        private static Vector3 _savedOutsidePos = Vector3.Zero;
 
-        // Multi-Use Red First Aid Bag (5 uses per bag!)
         public const int MaxBagUses = 5;
         public static bool HoldingFirstAidKit = false;
         public static int HeldFirstAidUses = 0;
@@ -112,7 +105,6 @@ namespace BlueLineLSPDFR
         public static int TrunkFirstAidUses = 0;
         private static Prop _heldMedkitProp = null;
 
-        // Custom Station Officers (user-placed & saved permanently!)
         private static readonly List<SavedStaffSpot> _paletoStaffSpots = new List<SavedStaffSpot>();
         private static readonly List<Ped> _stationStaff = new List<Ped>();
         private static StationLocation _staffStation = null;
@@ -126,21 +118,19 @@ namespace BlueLineLSPDFR
 
         private static readonly string[] ZoneConfigPaths = {
             @"scripts\BlueLineLSPDFR\paleto_zones.txt",
-            @"mods\scripthook\scripts\BlueLineLSPDFR\paleto_zones.txt",
-            @"BlueLineLSPDFR\paleto_zones.txt"
+            @"mods\scripthook\scripts\BlueLineLSPDFR\paleto_zones.txt"
         };
 
         private static readonly string[] StaffConfigPaths = {
-            @"scripts\BlueLineLSPDFR\paleto_staff.txt",
-            @"mods\scripthook\scripts\BlueLineLSPDFR\paleto_staff.txt",
-            @"BlueLineLSPDFR\paleto_staff.txt"
+            @"scripts\BlueLineLSPDFR\paleto_staff_v2.txt",
+            @"mods\scripthook\scripts\BlueLineLSPDFR\paleto_staff_v2.txt"
         };
 
         public static void InitializeBlips()
         {
             Function.Call(Hash.REQUEST_IPL, "hei_cs1_16_interior_v_sheriff2_milo_");
             LoadPaletoZones();
-            LoadPaletoStaff();
+            LoadDefaultOrSavedStaff();
 
             foreach (StationLocation s in Stations)
             {
@@ -168,10 +158,10 @@ namespace BlueLineLSPDFR
                         if (kv.Length != 2) continue;
                         string[] xyz = kv[1].Split(',');
                         if (xyz.Length != 3) continue;
-                        float x = float.Parse(xyz[0], CultureInfo.InvariantCulture);
-                        float y = float.Parse(xyz[1], CultureInfo.InvariantCulture);
-                        float z = float.Parse(xyz[2], CultureInfo.InvariantCulture);
-                        Vector3 v = new Vector3(x, y, z);
+                        Vector3 v = new Vector3(
+                            float.Parse(xyz[0], CultureInfo.InvariantCulture),
+                            float.Parse(xyz[1], CultureInfo.InvariantCulture),
+                            float.Parse(xyz[2], CultureInfo.InvariantCulture));
                         if (kv[0] == "OFFICE") p.Position = v;
                         else if (kv[0] == "ARMORY") p.ArmorySpot = v;
                         else if (kv[0] == "CELL") p.CellSpot = v;
@@ -203,7 +193,7 @@ namespace BlueLineLSPDFR
             catch { }
         }
 
-        private static void LoadPaletoStaff()
+        private static void LoadDefaultOrSavedStaff()
         {
             _paletoStaffSpots.Clear();
             foreach (string path in StaffConfigPaths)
@@ -214,7 +204,7 @@ namespace BlueLineLSPDFR
                     foreach (string raw in File.ReadAllLines(path))
                     {
                         string[] parts = raw.Split('|');
-                        if (parts.Length < 6) continue;
+                        if (parts.Length < 7) continue;
                         _paletoStaffSpots.Add(new SavedStaffSpot
                         {
                             Pos = new Vector3(
@@ -223,17 +213,36 @@ namespace BlueLineLSPDFR
                                 float.Parse(parts[2], CultureInfo.InvariantCulture)),
                             Heading = float.Parse(parts[3], CultureInfo.InvariantCulture),
                             Scenario = parts[4],
-                            Female = parts[5] == "1"
+                            Female = parts[5] == "1",
+                            IsSitting = parts[6] == "1"
                         });
                     }
-                    return;
+                    if (_paletoStaffSpots.Count > 0) return;
                 }
                 catch { }
             }
 
-            // Only 2 guaranteed-clear outdoor defaults until user places exact indoor officers!
-            _paletoStaffSpots.Add(new SavedStaffSpot { Pos = new Vector3(-450.2f, 6017.2f, 31.3f), Heading = 315f, Scenario = "WORLD_HUMAN_CLIPBOARD", Female = false });
-            _paletoStaffSpots.Add(new SavedStaffSpot { Pos = new Vector3(-455.8f, 6004.5f, 31.3f), Heading = 315f, Scenario = "WORLD_HUMAN_COP_IDLES", Female = true });
+            // Your EXACT requested spots from screenshots (+ safe parking lot officer!)
+            _paletoStaffSpots.Add(new SavedStaffSpot
+            {
+                Pos = new Vector3(-441.2f, 6002.4f, 31.7f), Heading = 213f,
+                Scenario = "PROP_HUMAN_SEAT_CHAIR", Female = false, IsSitting = true // Office desk chair (Screenshot 4)
+            });
+            _paletoStaffSpots.Add(new SavedStaffSpot
+            {
+                Pos = new Vector3(-433.4f, 5995.7f, 31.7f), Heading = 41f,
+                Scenario = "PROP_HUMAN_SEAT_CHAIR", Female = true, IsSitting = true  // Cells booking desk chair (Screenshot 5)
+            });
+            _paletoStaffSpots.Add(new SavedStaffSpot
+            {
+                Pos = new Vector3(-435.9f, 6005.4f, 31.7f), Heading = 253f,
+                Scenario = "WORLD_HUMAN_CLIPBOARD", Female = false, IsSitting = false // Chief office (Screenshot 7)
+            });
+            _paletoStaffSpots.Add(new SavedStaffSpot
+            {
+                Pos = new Vector3(-455.8f, 6004.5f, 31.3f), Heading = 315f,
+                Scenario = "WORLD_HUMAN_COP_IDLES", Female = true, IsSitting = false  // Parking lot
+            });
         }
 
         private static void SavePaletoStaff()
@@ -245,10 +254,10 @@ namespace BlueLineLSPDFR
                 List<string> lines = new List<string>();
                 foreach (SavedStaffSpot s in _paletoStaffSpots)
                 {
-                    lines.Add(string.Format(CultureInfo.InvariantCulture, "{0:F2}|{1:F2}|{2:F2}|{3:F1}|{4}|{5}",
-                        s.Pos.X, s.Pos.Y, s.Pos.Z, s.Heading, s.Scenario, s.Female ? "1" : "0"));
+                    lines.Add(string.Format(CultureInfo.InvariantCulture, "{0:F2}|{1:F2}|{2:F2}|{3:F1}|{4}|{5}|{6}",
+                        s.Pos.X, s.Pos.Y, s.Pos.Z, s.Heading, s.Scenario, s.Female ? "1" : "0", s.IsSitting ? "1" : "0"));
                 }
-                File.WriteAllLines(Path.Combine(dir, "paleto_staff.txt"), lines.ToArray());
+                File.WriteAllLines(Path.Combine(dir, "paleto_staff_v2.txt"), lines.ToArray());
             }
             catch { }
         }
@@ -322,14 +331,14 @@ namespace BlueLineLSPDFR
         {
             if (HoldingFirstAidKit)
             {
-                PoliceData.Notify("~y~You are already holding a Red Medic Bag (" + HeldFirstAidUses + "/" + MaxBagUses + " uses).");
+                PoliceData.Notify("~y~Holding Red Medic Bag (" + HeldFirstAidUses + "/" + MaxBagUses + " uses).");
                 return;
             }
             if (fromTrunk)
             {
                 if (TrunkFirstAidKits <= 0 && TrunkFirstAidUses <= 0)
                 {
-                    PoliceData.Notify("~y~No Medic Bag in trunk! Grab one from the Red Armory marker.");
+                    PoliceData.Notify("~y~No Medic Bag in trunk! Grab one at Red Armory.");
                     return;
                 }
                 OpenTrunk(true);
@@ -350,16 +359,16 @@ namespace BlueLineLSPDFR
             if (fromTrunk)
             {
                 Script.Wait(350); OpenTrunk(false);
-                PoliceData.Notify("~g~[Trunk]~w~ Red Medic Bag equipped (" + HeldFirstAidUses + "/" + MaxBagUses + " uses).");
+                PoliceData.Notify("~g~[Trunk]~w~ Red Medic Bag (" + HeldFirstAidUses + "/" + MaxBagUses + " uses).");
             }
-            else PoliceData.Notify("~g~[Armory]~w~ Red Medic Bag equipped (" + MaxBagUses + " uses)!");
+            else PoliceData.Notify("~g~[Armory]~w~ Red Medic Bag (" + MaxBagUses + " uses)!");
         }
 
         public static void StoreFirstAidKitInTrunk()
         {
             if (!HoldingFirstAidKit) return;
             Vehicle pv = GetPlayerPatrolVehicle();
-            if (pv == null || !pv.Exists()) { PoliceData.Notify("~y~Stand behind your patrol cruiser trunk."); return; }
+            if (pv == null || !pv.Exists()) { PoliceData.Notify("~y~Stand behind your cruiser trunk."); return; }
 
             OpenTrunk(true);
             Ped player = Game.Player.Character;
@@ -375,7 +384,7 @@ namespace BlueLineLSPDFR
             OpenTrunk(false);
 
             PoliceData.PlayRadioAck();
-            PoliceData.Notify("~g~[Trunk]~w~ Red Medic Bag stored (" + TrunkFirstAidUses + " uses left in trunk).");
+            PoliceData.Notify("~g~[Trunk]~w~ Bag stored (" + TrunkFirstAidUses + " uses total).");
         }
 
         public static void ReattachMedkitIfHolding()
@@ -413,7 +422,7 @@ namespace BlueLineLSPDFR
         private static void ManageStationStaff(StationLocation nearest)
         {
             Ped player = Game.Player.Character;
-            if (nearest == null || player.Position.DistanceTo(nearest.OutsideSpawn) > 60f)
+            if (nearest == null || player.Position.DistanceTo(nearest.Position) > 65f)
             {
                 if (_stationStaff.Count > 0) DespawnStationStaff();
                 return;
@@ -426,16 +435,16 @@ namespace BlueLineLSPDFR
             if (nearest == Stations[0])
             {
                 foreach (SavedStaffSpot s in _paletoStaffSpots)
-                    SpawnCalmStaff(s.Pos, s.Heading, s.Scenario, s.Female ? PedHash.Sheriff01SFY : PedHash.Sheriff01SMY);
+                    SpawnCalmStaff(s.Pos, s.Heading, s.Scenario, s.Female ? PedHash.Sheriff01SFY : PedHash.Sheriff01SMY, s.IsSitting);
             }
             else
             {
-                SpawnCalmStaff(nearest.OutsideSpawn + new Vector3(1.8f, 1.2f, 0f), 180f, "WORLD_HUMAN_CLIPBOARD", PedHash.Cop01SMY);
-                SpawnCalmStaff(nearest.GarageSpawn + new Vector3(2.8f, 0f, 0f), nearest.GarageHeading, "WORLD_HUMAN_COP_IDLES", PedHash.Cop01SFY);
+                SpawnCalmStaff(nearest.Position + new Vector3(1.8f, 1.2f, 0f), 180f, "WORLD_HUMAN_CLIPBOARD", PedHash.Cop01SMY, false);
+                SpawnCalmStaff(nearest.GarageSpawn + new Vector3(2.8f, 0f, 0f), nearest.GarageHeading, "WORLD_HUMAN_COP_IDLES", PedHash.Cop01SFY, false);
             }
         }
 
-        private static void SpawnCalmStaff(Vector3 pos, float heading, string scenario, PedHash hash)
+        private static void SpawnCalmStaff(Vector3 pos, float heading, string scenario, PedHash hash, bool isSitting)
         {
             Model m = new Model(hash); m.Request(600);
             if (!m.IsValid) m = new Model(PedHash.Sheriff01SMY);
@@ -444,7 +453,6 @@ namespace BlueLineLSPDFR
             if (p != null && p.Exists())
             {
                 Function.Call(Hash.SET_PED_DEFAULT_COMPONENT_VARIATION, p.Handle);
-                Function.Call(Hash.SET_ENTITY_COORDS_NO_OFFSET, p.Handle, pos.X, pos.Y, pos.Z, false, false, false);
                 p.Weapons.RemoveAll();
                 p.IsPersistent = true;
                 p.BlockPermanentEvents = true;
@@ -454,7 +462,18 @@ namespace BlueLineLSPDFR
                 p.RelationshipGroup = Game.Player.Character.RelationshipGroup;
                 Function.Call(Hash.SET_PED_COMBAT_ATTRIBUTES, p.Handle, 46, false);
                 Function.Call(Hash.SET_PED_FLEE_ATTRIBUTES, p.Handle, 0, false);
-                Function.Call(Hash.TASK_START_SCENARIO_IN_PLACE, p.Handle, scenario, 0, true);
+
+                if (isSitting)
+                {
+                    // Seat-height offset cleanly sits officer in desk chair!
+                    Function.Call(Hash.TASK_START_SCENARIO_AT_POSITION, p.Handle, "PROP_HUMAN_SEAT_CHAIR",
+                        pos.X, pos.Y, pos.Z - 0.52f, heading, 0, true, true);
+                }
+                else
+                {
+                    Function.Call(Hash.SET_ENTITY_COORDS_NO_OFFSET, p.Handle, pos.X, pos.Y, pos.Z, false, false, false);
+                    Function.Call(Hash.TASK_START_SCENARIO_IN_PLACE, p.Handle, scenario, 0, true);
+                }
                 _stationStaff.Add(p);
             }
         }
@@ -464,55 +483,6 @@ namespace BlueLineLSPDFR
             foreach (Ped p in _stationStaff) if (p != null && p.Exists()) p.Delete();
             _stationStaff.Clear();
             _staffStation = null;
-        }
-
-        private static void SafeTeleportEntity(Entity mover, Vector3 dest, float heading, bool isVehicle)
-        {
-            mover.IsPositionFrozen = true;
-            Function.Call(Hash.REQUEST_COLLISION_AT_COORD, dest.X, dest.Y, dest.Z);
-            Function.Call(Hash.SET_ENTITY_COORDS_NO_OFFSET, mover.Handle, dest.X, dest.Y, dest.Z + 0.6f, false, false, false);
-            mover.Heading = heading;
-
-            int start = Game.GameTime;
-            while (!Function.Call<bool>(Hash.HAS_COLLISION_LOADED_AROUND_ENTITY, mover.Handle) && Game.GameTime - start < 2400)
-            {
-                Function.Call(Hash.REQUEST_COLLISION_AT_COORD, dest.X, dest.Y, dest.Z);
-                Script.Wait(40);
-            }
-
-            OutputArgument outZ = new OutputArgument();
-            float finalZ = dest.Z;
-            if (Function.Call<bool>(Hash.GET_GROUND_Z_FOR_3D_COORD, dest.X, dest.Y, dest.Z + 1.2f, outZ, false))
-            {
-                float gz = outZ.GetResult<float>();
-                if (gz > 1.0f && Math.Abs(gz - dest.Z) < 1.5f) finalZ = gz;
-            }
-            Function.Call(Hash.SET_ENTITY_COORDS_NO_OFFSET, mover.Handle, dest.X, dest.Y, finalZ + (isVehicle ? 0.5f : 0.8f), false, false, false);
-            mover.IsPositionFrozen = false;
-        }
-
-        public static void FastTravelToStation(StationLocation st)
-        {
-            if (st == null) return;
-            Ped player = Game.Player.Character;
-            Vehicle pv = GetPlayerPatrolVehicle();
-            bool inCar = pv != null && pv.Exists() && player.IsInVehicle(pv);
-
-            // ALWAYS land outside on solid concrete (NEVER inside an unloaded MLO void!)
-            Vector3 dest = inCar ? st.GarageSpawn : st.OutsideSpawn;
-            float hdg = inCar ? st.GarageHeading : 135f;
-
-            Function.Call(Hash.DO_SCREEN_FADE_OUT, 350);
-            Script.Wait(380);
-            SafeTeleportEntity(inCar ? (Entity)pv : (Entity)player, dest, hdg, inCar);
-            if (!inCar && pv != null && pv.Exists())
-            {
-                Function.Call(Hash.SET_ENTITY_COORDS_NO_OFFSET, pv.Handle, st.GarageSpawn.X, st.GarageSpawn.Y, st.GarageSpawn.Z + 0.4f, false, false, false);
-                pv.Heading = st.GarageHeading;
-            }
-            UnlockStationInteriorAndDoors(st);
-            Function.Call(Hash.DO_SCREEN_FADE_IN, 450);
-            PoliceData.Notify("~b~[HQ Transfer]~w~ Arrived outside ~g~" + st.Name);
         }
 
         private static void UnlockStationInteriorAndDoors(StationLocation st)
@@ -533,7 +503,8 @@ namespace BlueLineLSPDFR
             }
         }
 
-        public static void SpawnPatrolVehicle(string modelName, string label)
+        // Spawns patrol car cleanly IN THE PARKING BAY (does NOT teleport you inside it!)
+        public static void SpawnPatrolVehicle(string modelName, string label, bool warpPlayerIn = true)
         {
             Ped player = Game.Player.Character;
             Model m = new Model(modelName); m.Request(800);
@@ -542,10 +513,12 @@ namespace BlueLineLSPDFR
             Vector3 spawnPos = player.Position + player.ForwardVector * 5.0f;
             float heading = player.Heading;
             StationLocation nearest = GetNearestStation(player.Position);
-            if (nearest != null && player.Position.DistanceTo(nearest.OutsideSpawn) < 65f)
+            if (nearest != null && player.Position.DistanceTo(nearest.Position) < 65f)
             {
-                spawnPos = nearest.GarageSpawn; heading = nearest.GarageHeading;
+                spawnPos = nearest.GarageSpawn;
+                heading = nearest.GarageHeading;
             }
+
             if (CurrentPatrolVehicle != null && CurrentPatrolVehicle.Exists() && CurrentPatrolVehicle.Position.DistanceTo(player.Position) < 45f)
                 CurrentPatrolVehicle.Delete();
 
@@ -554,8 +527,8 @@ namespace BlueLineLSPDFR
             {
                 CurrentPatrolVehicle.IsPersistent = true;
                 AppearanceAndFleet.ApplyFleetStyleToVehicle(CurrentPatrolVehicle);
-                player.SetIntoVehicle(CurrentPatrolVehicle, VehicleSeat.Driver);
-                PoliceData.Notify("~g~Issued Cruiser:~w~ " + label);
+                if (warpPlayerIn) player.SetIntoVehicle(CurrentPatrolVehicle, VehicleSeat.Driver);
+                PoliceData.Notify("~g~Issued Cruiser:~w~ " + label + (warpPlayerIn ? "" : " (in parking stall)"));
             }
         }
 
@@ -574,7 +547,7 @@ namespace BlueLineLSPDFR
             {
                 _lastInteriorCheckMs = Game.GameTime;
                 StationLocation st = GetNearestStation(Game.Player.Character.Position);
-                if (st != null && st.InteriorPos != Vector3.Zero && Game.Player.Character.Position.DistanceTo(st.OutsideSpawn) < 55f)
+                if (st != null && st.InteriorPos != Vector3.Zero && Game.Player.Character.Position.DistanceTo(st.Position) < 55f)
                     UnlockStationInteriorAndDoors(st);
                 ManageStationStaff(st);
             }
@@ -612,7 +585,7 @@ namespace BlueLineLSPDFR
         {
             Ped player = Game.Player.Character;
             StationLocation st = GetNearestStation(player.Position);
-            if (st == null || player.Position.DistanceTo(st.OutsideSpawn) > 60f) return;
+            if (st == null || player.Position.DistanceTo(st.Position) > 65f) return;
 
             World.DrawMarker(MarkerType.Cylinder, st.Position - Vector3.WorldUp * 0.95f,
                 Vector3.Zero, Vector3.Zero, new Vector3(1.1f, 1.1f, 0.7f), Color.FromArgb(145, 30, 130, 255));
@@ -638,7 +611,7 @@ namespace BlueLineLSPDFR
         {
             Ped player = Game.Player.Character;
             StationLocation st = GetNearestStation(player.Position);
-            if (st == null || player.Position.DistanceTo(st.OutsideSpawn) > 60f) return false;
+            if (st == null || player.Position.DistanceTo(st.Position) > 65f) return false;
             if (player.Position.DistanceTo(st.ArmorySpot) < 2.3f) { ArmoryMenu.Visible = true; return true; }
             if (player.Position.DistanceTo(st.CellSpot) < 2.3f) { RefreshBookingMenu(); BookingMenu.Visible = true; return true; }
             if (player.Position.DistanceTo(st.GarageSpawn) < 3.4f) { GarageMenu.Visible = true; return true; }
@@ -708,7 +681,7 @@ namespace BlueLineLSPDFR
             foreach (ChargeDef c in _bookingOffenses) { fine += c.BaseFine; months += c.MaxMonths; }
 
             NativeItem bookBtn = new NativeItem("~g~[SEND TO JAIL CELL]",
-                suspect == null ? "Bring a cuffed suspect to the yellow cell marker."
+                suspect == null ? "Bring a cuffed suspect to yellow cell marker."
                 : string.Format("Lock {0} in cell | {1} offenses | ${2:N0} | {3} mo", name, _bookingOffenses.Count, fine, months));
             bookBtn.Activated += (s, e) =>
             {
@@ -718,7 +691,7 @@ namespace BlueLineLSPDFR
             };
             BookingMenu.Add(bookBtn);
 
-            NativeItem clearBtn = new NativeItem("Clear Selected Offenses (" + _bookingOffenses.Count + ")", "Reset charges.");
+            NativeItem clearBtn = new NativeItem("Clear Offenses (" + _bookingOffenses.Count + ")", "Reset charges.");
             clearBtn.Activated += (s, e) => { _bookingOffenses.Clear(); RefreshBookingMenu(); };
             BookingMenu.Add(clearBtn);
 
@@ -778,22 +751,15 @@ namespace BlueLineLSPDFR
 
         public static NativeMenu BuildMenu(ObjectPool pool)
         {
-            NativeMenu menu = new NativeMenu("Duty & Station HQ", "Office, Staff & Calibrate");
+            NativeMenu menu = new NativeMenu("Duty & HQ", "Office, Staff & Gear");
             pool.Add(menu);
 
             NativeItem dutyItem = new NativeItem("Toggle Duty (10-41 / 10-42)", "Go on or off patrol duty.");
             dutyItem.Activated += (s, e) => ToggleDuty();
             menu.Add(dutyItem);
 
-            string[] stNames = new string[Stations.Count];
-            for (int i = 0; i < Stations.Count; i++) stNames[i] = Stations[i].Name;
-            NativeListItem<string> travelItem = new NativeListItem<string>("Fast-Travel Precinct", "Lands safely outside on solid ground.", stNames);
-            travelItem.Activated += (s, e) => { menu.Visible = false; FastTravelToStation(Stations[travelItem.SelectedIndex]); };
-            menu.Add(travelItem);
-
-            // 1-Tap Paleto Marker Calibration (saved permanently!)
-            NativeListItem<string> calItem = new NativeListItem<string>("Calibrate Paleto Marker Here", "Stand on exact spot & select to snap!",
-                new string[] { "Move Blue Office Here", "Move Red Armory Here", "Move Yellow Cell Booking Here", "Move Inside Cell Spawn Here", "Move Green Garage Bay Here" });
+            NativeListItem<string> calItem = new NativeListItem<string>("Move Marker", "Snap station zone to your feet.",
+                new string[] { "Blue Office", "Red Armory", "Yellow Cell", "Cell Inside", "Green Garage" });
             calItem.Activated += (s, e) =>
             {
                 Vector3 pos = Game.Player.Character.Position;
@@ -805,57 +771,49 @@ namespace BlueLineLSPDFR
                 else { p.GarageSpawn = pos; p.GarageHeading = Game.Player.Character.Heading; }
                 SavePaletoZones();
                 PoliceData.PlayRadioAck();
-                PoliceData.Notify("~g~[Saved!]~w~ " + calItem.SelectedItem);
+                PoliceData.Notify("~g~[Saved]~w~ Moved " + calItem.SelectedItem + " here!");
             };
             menu.Add(calItem);
 
-            // 1-Tap Station Officer Placer (saved permanently to paleto_staff.txt!)
-            NativeListItem<string> placeStaff = new NativeListItem<string>("Place Station Officer Here", "Stand where you want a calm deputy!",
-                new string[] { "Clipboard Officer (M)", "Guard Stand Officer (M)", "Idle Deputy (F)", "Clipboard Deputy (F)" });
+            NativeListItem<string> placeStaff = new NativeListItem<string>("Add Officer", "Spawns & saves deputy here.",
+                new string[] { "Sit Chair (M)", "Sit Chair (F)", "Clipboard (M)", "Guard (M)", "Idle (F)" });
             placeStaff.Activated += (s, e) =>
             {
-                string scen = placeStaff.SelectedIndex == 1 ? "WORLD_HUMAN_GUARD_STAND"
-                    : (placeStaff.SelectedIndex == 2 ? "WORLD_HUMAN_COP_IDLES" : "WORLD_HUMAN_CLIPBOARD");
-                bool fem = placeStaff.SelectedIndex >= 2;
+                bool sit = placeStaff.SelectedIndex <= 1;
+                bool fem = placeStaff.SelectedIndex == 1 || placeStaff.SelectedIndex == 4;
+                string scen = sit ? "PROP_HUMAN_SEAT_CHAIR"
+                    : (placeStaff.SelectedIndex == 3 ? "WORLD_HUMAN_GUARD_STAND"
+                    : (placeStaff.SelectedIndex == 4 ? "WORLD_HUMAN_COP_IDLES" : "WORLD_HUMAN_CLIPBOARD"));
+
                 SavedStaffSpot spot = new SavedStaffSpot
                 {
                     Pos = Game.Player.Character.Position,
                     Heading = Game.Player.Character.Heading,
-                    Scenario = scen,
-                    Female = fem
+                    Scenario = scen, Female = fem, IsSitting = sit
                 };
                 _paletoStaffSpots.Add(spot);
                 SavePaletoStaff();
-                SpawnCalmStaff(spot.Pos, spot.Heading, spot.Scenario, fem ? PedHash.Sheriff01SFY : PedHash.Sheriff01SMY);
-                PoliceData.Notify("~g~[Staff Saved]~w~ Officer #" + _paletoStaffSpots.Count + " placed here!");
+                SpawnCalmStaff(spot.Pos, spot.Heading, spot.Scenario, fem ? PedHash.Sheriff01SFY : PedHash.Sheriff01SMY, sit);
+                PoliceData.Notify("~g~[Staff Saved]~w~ Officer #" + _paletoStaffSpots.Count);
             };
             menu.Add(placeStaff);
 
-            NativeItem undoStaff = new NativeItem("Undo Last Placed Officer", "Removes last officer from paleto_staff.txt.");
+            NativeItem undoStaff = new NativeItem("Undo Last Officer", "Removes last saved officer.");
             undoStaff.Activated += (s, e) =>
             {
                 if (_paletoStaffSpots.Count == 0) return;
                 _paletoStaffSpots.RemoveAt(_paletoStaffSpots.Count - 1);
-                SavePaletoStaff();
-                DespawnStationStaff();
+                SavePaletoStaff(); DespawnStationStaff();
                 ManageStationStaff(GetNearestStation(Game.Player.Character.Position));
-                PoliceData.Notify("~y~Removed last placed station officer.");
+                PoliceData.Notify("~y~Removed last station officer.");
             };
             menu.Add(undoStaff);
 
-            NativeItem showCoords = new NativeItem("Show My Coords (X, Y, Z)", "Prints exact feet coords.");
-            showCoords.Activated += (s, e) =>
-            {
-                Vector3 p = Game.Player.Character.Position;
-                PoliceData.Notify(string.Format(CultureInfo.InvariantCulture, "~b~Coords:~w~ {0:F1}, {1:F1}, {2:F1} (H:{3:F0})", p.X, p.Y, p.Z, Game.Player.Character.Heading));
-            };
-            menu.Add(showCoords);
-
-            NativeItem grabMedTrunk = new NativeItem("Trunk: Grab Red Medic Bag", "Takes multi-use bag into hand.");
+            NativeItem grabMedTrunk = new NativeItem("Trunk: Red Medic Bag", "Takes bag into hand.");
             grabMedTrunk.Activated += (s, e) => { menu.Visible = false; GrabFirstAidKitInHand(true); };
             menu.Add(grabMedTrunk);
 
-            NativeItem tqItem = new NativeItem("Medical: Apply CAT Tourniquet", "Stop active officer bleeding.");
+            NativeItem tqItem = new NativeItem("Apply CAT Tourniquet", "Stop active officer bleeding.");
             tqItem.Activated += (s, e) => ApplyTourniquet();
             menu.Add(tqItem);
 
@@ -863,61 +821,62 @@ namespace BlueLineLSPDFR
             closeTrunk.Activated += (s, e) => OpenTrunk(false);
             menu.Add(closeTrunk);
 
-            ArmoryMenu = new NativeMenu("Sheriff Armory", "Weapons, Vests & Medic Bag");
+            ArmoryMenu = new NativeMenu("Sheriff Armory", "Weapons & Red Medic Bag");
             pool.Add(ArmoryMenu); ArmoryMenu.Parent = menu;
 
-            NativeItem firstAidItem = new NativeItem("Take Red Medic Bag (5 Uses)", "Multi-use bag! Store in trunk or treat wounded.");
+            NativeItem firstAidItem = new NativeItem("Take Red Medic Bag (5 Uses)", "Multi-use! Store in trunk or treat.");
             firstAidItem.Activated += (s, e) => { ArmoryMenu.Visible = false; GrabFirstAidKitInHand(false); };
             ArmoryMenu.Add(firstAidItem);
 
-            NativeItem armorItem = new NativeItem("Equip Patrol Armor & Ammo", "Full vest + pistol/rifle mags.");
+            NativeItem armorItem = new NativeItem("Equip Vest & Ammo", "Full armor + pistol/rifle mags.");
             armorItem.Activated += (s, e) =>
             {
                 Ped p = Game.Player.Character;
                 LoadAnim("pickup_object", 250);
                 Function.Call(Hash.TASK_PLAY_ANIM, p.Handle, "pickup_object", "pickup_low", 8.0f, -8.0f, 1000, 48, 0f, false, false, false);
                 p.Armor = 100; p.Weapons.Give(WeaponHash.CombatPistol, 180, false, true); p.Weapons.Give(WeaponHash.CarbineRifle, 240, false, true); p.Weapons.Give(WeaponHash.StunGun, 1, false, true);
-                PoliceData.Notify("~g~[Armory]~w~ Ballistic Vest & Ammo equipped.");
+                PoliceData.Notify("~g~[Armory]~w~ Vest & Ammo equipped.");
             };
             ArmoryMenu.Add(armorItem);
 
-            NativeItem arItem = new NativeItem("Equip AR-15 Patrol Rifle", "Pull carbine from armory rack.");
-            arItem.Activated += (s, e) => { Game.Player.Character.Weapons.Give(WeaponHash.CarbineRifle, 240, true, true); PoliceData.Notify("~b~AR-15 Carbine~w~ equipped."); };
+            NativeItem arItem = new NativeItem("Equip AR-15 Rifle", "Pull carbine from rack.");
+            arItem.Activated += (s, e) => { Game.Player.Character.Weapons.Give(WeaponHash.CarbineRifle, 240, true, true); PoliceData.Notify("~b~AR-15~w~ equipped."); };
             ArmoryMenu.Add(arItem);
 
-            NativeItem sgItem = new NativeItem("Equip 12-Gauge Pump Shotgun", "Pull shotgun from armory rack.");
-            sgItem.Activated += (s, e) => { Game.Player.Character.Weapons.Give(WeaponHash.PumpShotgun, 48, true, true); PoliceData.Notify("~b~Pump Shotgun~w~ equipped."); };
+            NativeItem sgItem = new NativeItem("Equip Pump Shotgun", "Pull 12-gauge shotgun.");
+            sgItem.Activated += (s, e) => { Game.Player.Character.Weapons.Give(WeaponHash.PumpShotgun, 48, true, true); PoliceData.Notify("~b~Shotgun~w~ equipped."); };
             ArmoryMenu.Add(sgItem);
 
-            NativeItem extItem = new NativeItem("Take Fire Extinguisher", "For burning crash vehicles.");
-            extItem.Activated += (s, e) => { Game.Player.Character.Weapons.Give(WeaponHash.FireExtinguisher, 2000, true, true); PoliceData.Notify("~y~Fire Extinguisher~w~ equipped."); };
+            NativeItem extItem = new NativeItem("Fire Extinguisher", "For burning vehicles.");
+            extItem.Activated += (s, e) => { Game.Player.Character.Weapons.Give(WeaponHash.FireExtinguisher, 2000, true, true); PoliceData.Notify("~y~Extinguisher~w~ equipped."); };
             ArmoryMenu.Add(extItem);
 
-            GarageMenu = new NativeMenu("Garage Motor Pool", "Spawn Add-On Patrol Cars");
+            // Garage Menu spawns cruiser IN THE PARKING STALL (warpPlayerIn = false!)
+            GarageMenu = new NativeMenu("Motor Pool", "Spawn in Parking Bay");
             pool.Add(GarageMenu); GarageMenu.Parent = menu;
 
-            NativeItem repairItem = new NativeItem("Repair & Wash Current Cruiser", "Fixes damage and cleans car.");
+            NativeItem repairItem = new NativeItem("Repair & Wash Cruiser", "Fixes damage & cleans car.");
             repairItem.Activated += (s, e) => RepairAndWashCruiser();
             GarageMenu.Add(repairItem);
 
             string[] models = { "polnscout", "polnscout3", "bcsoalamo", "bcsostanier" };
-            string[] labels = { "Police Cruiser Utility (polnscout)", "Police Cruiser Slicktop (polnscout3)", "BCSO Alamo 2015 (bcsoalamo)", "BCSO Stanier (bcsostanier)" };
+            string[] labels = { "LSPD Utility (polnscout)", "LSPD Slicktop (polnscout3)", "BCSO Alamo (bcsoalamo)", "BCSO Stanier (bcsostanier)" };
             for (int i = 0; i < models.Length; i++)
             {
                 string mod = models[i]; string lbl = labels[i];
-                NativeItem carBtn = new NativeItem("Spawn: " + lbl, "Spawns in station parking bay.");
-                carBtn.Activated += (s, e) => { GarageMenu.Visible = false; SpawnPatrolVehicle(mod, lbl); };
+                NativeItem carBtn = new NativeItem(lbl, "Spawns neatly in the parking bay.");
+                carBtn.Activated += (s, e) => { GarageMenu.Visible = false; SpawnPatrolVehicle(mod, lbl, false); };
                 GarageMenu.Add(carBtn);
             }
 
             BookingMenu = new NativeMenu("Cell Booking", "Select Offenses & Jail");
             pool.Add(BookingMenu); BookingMenu.Parent = menu;
 
-            NativeItem openArmory = new NativeItem("Open Armory Menu", "Weapons, vest & Red Medic Bag.");
+            NativeItem openArmory = new NativeItem("Open Armory", "Weapons, vest & Red Medic Bag.");
             openArmory.Activated += (s, e) => { menu.Visible = false; ArmoryMenu.Visible = true; };
             menu.Add(openArmory);
 
-            NativeItem openGarage = new NativeItem("Open Garage Motor Pool", "Spawn your 4 patrol cars or repair.");
+            NativeItem openGarage = new NativeItem("Open Motor Pool", "Spawn cars in bay or repair.");
             openGarage.Activated += (s, e) => { menu.Visible = false; GarageMenu.Visible = true; };
             menu.Add(openGarage);
 
