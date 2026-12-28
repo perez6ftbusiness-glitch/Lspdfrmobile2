@@ -121,13 +121,13 @@ namespace BlueLineLSPDFR
         {
             if (p == null || !p.Exists() || o == null) return;
 
-            SafeSetComp(p, 0, o.HeadDraw, o.HeadTex);      // Face / Head
-            SafeSetComp(p, 2, o.HairDraw, o.HairTex);      // Hair
-            SafeSetComp(p, 3, o.TopDraw, o.TopTex);        // Shirt / Sleeves
-            SafeSetComp(p, 4, o.LegsDraw, o.LegsTex);      // Trousers
-            SafeSetComp(p, 8, o.AccDraw, o.AccTex);        // Mic / Belt / Nightstick / Vest
-            SafeSetComp(p, 9, o.ArmorDraw, o.ArmorTex);    // Body Armor / Vest
-            SafeSetComp(p, 10, o.DecalDraw, o.DecalTex);   // Rank / Patches / Name Tag
+            SafeSetComp(p, 0, o.HeadDraw, o.HeadTex);
+            SafeSetComp(p, 2, o.HairDraw, o.HairTex);
+            SafeSetComp(p, 3, o.TopDraw, o.TopTex);
+            SafeSetComp(p, 4, o.LegsDraw, o.LegsTex);
+            SafeSetComp(p, 8, o.AccDraw, o.AccTex);
+            SafeSetComp(p, 9, o.ArmorDraw, o.ArmorTex);
+            SafeSetComp(p, 10, o.DecalDraw, o.DecalTex);
 
             if (o.HatDraw < 0) Function.Call(Hash.CLEAR_PED_PROP, p.Handle, 0);
             else SafeSetProp(p, 0, o.HatDraw, o.HatTex);
@@ -174,9 +174,10 @@ namespace BlueLineLSPDFR
                 if (hash == CurrentOutfit.Model) ApplyComponentsToPed(p, CurrentOutfit);
                 PoliceData.SetAsScriptedOfficer(p);
                 p.Armor = 100;
+                p.BlockPermanentEvents = true;
                 p.Weapons.Give(WeaponHash.CombatPistol, 150, false, true);
-                p.Weapons.Give(WeaponHash.StunGun, 1, true, true);
-                if (rifle != WeaponHash.Unarmed) p.Weapons.Give(rifle, 240, true, true);
+                p.Weapons.Give(WeaponHash.StunGun, 1, false, true);
+                if (rifle != WeaponHash.Unarmed) p.Weapons.Give(rifle, 240, false, true);
             }
             return p;
         }
