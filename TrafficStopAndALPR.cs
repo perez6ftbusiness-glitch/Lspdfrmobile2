@@ -15,6 +15,10 @@ namespace BlueLineLSPDFR
         private const ulong HASH_SET_MUTED_SIRENS = 0xD8050E0EB60CF274;
         private const ulong HASH_TEMP_ACTION = 0xC429DCEEB339E129;
 
+        // Built-in 3-Stage Siren & Lights Controller (single source of truth!)
+        // 0 = OFF, 1 = LIGHTS ONLY (silent!), 2 = LIGHTS + SIREN (Code 3!)
+        public static int SirenStage = 0;
+
         public static bool AlprEnabled = true;
         public static StopState State = StopState.None;
         public static Vehicle TargetVehicle = null;
@@ -40,6 +44,39 @@ namespace BlueLineLSPDFR
         private static Vehicle _chirpCruiser = null;
         private static int _muteSirenAtMs = 0;
 
+        public static void SetSirenStage(int stage)
+        {
+            SirenStage = ((stage % 3) + 3) % 3;
+            Vehicle pv = DutyAndTrunk.GetPlayerPatrolVehicle();
+            if (pv == null || !pv.Exists()) return;
+
+            _muteSirenAtMs = 0;
+            if (SirenStage == 0)
+            {
+                pv.IsSirenActive = false;
+                Function.Call((Hash)HASH_SET_MUTED_SIRENS, pv.Handle, false);
+                PoliceData.Notify("~w~[Lights/Siren]~w~ OFF");
+            }
+            else if (SirenStage == 1)
+            {
+                pv.IsSirenActive = true;
+                Function.Call((Hash)HASH_SET_MUTED_SIRENS, pv.Handle, true);
+                PoliceData.Notify("~b~[Lights/Siren]~w~ LIGHTS ONLY (Silent)");
+            }
+            else
+            {
+                pv.IsSirenActive = true;
+                Function.Call((Hash)HASH_SET_MUTED_SIRENS, pv.Handle, false);
+                PoliceData.Notify("~r~[Lights/Siren]~w~ LIGHTS + SIREN (Code 3)");
+            }
+            PoliceData.PlayRadioBeep();
+        }
+
+        public static void CycleSirenStage()
+        {
+            SetSirenStage(SirenStage + 1);
+        }
+
         public static void TriggerTrafficStopSirenChirp(Vehicle cruiser)
         {
             if (cruiser == null || !cruiser.Exists()) return;
@@ -48,82 +85,57 @@ namespace BlueLineLSPDFR
             Function.Call((Hash)HASH_BLIP_SIREN, cruiser.Handle);
             _chirpCruiser = cruiser;
             _muteSirenAtMs = Game.GameTime + 900;
+            SirenStage = 1; // Drop cleanly into silent flashing LIGHTS ONLY after chirp!
         }
 
         public static void RunBreathalyzerOn(Ped target, PedRecord rec)
         {
-            if (target == null || !target.Exists() || rec == null)
-            {
-                PoliceData.Notify("~y~No subject nearby for breathalyzer.");
-                return;
-            }
+            if (target == null || !target.Exists() || rec == null) { PoliceData.Notify("~y~No subject nearby."); return; }
+            PoliceData.LastInspectedPed = rec; rec.BreathTested = true;
 
-            PoliceData.LastInspectedPed = rec;
-            rec.BreathTested = true;
-
-            // Play animated breath-sample sequence (officer holds device, suspect leans & blows!)
             Function.Call(Hash.REQUEST_ANIM_DICT, "mp_common");
             int wait = Game.GameTime;
-            while (!Function.Call<bool>(Hash.HAS_ANIM_DICT_LOADED, "mp_common") && Game.GameTime - wait < 300)
-                Script.Wait(15);
-
+            while (!Function.Call<bool>(Hash.HAS_ANIM_DICT_LOADED, "mp_common") && Game.GameTime - wait < 300) Script.Wait(15);
             if (Function.Call<bool>(Hash.HAS_ANIM_DICT_LOADED, "mp_common"))
             {
                 if (!Game.Player.Character.IsInVehicle())
                 {
                     Function.Call(Hash.TASK_TURN_PED_TO_FACE_ENTITY, Game.Player.Character.Handle, target.Handle, 600);
-                    Function.Call(Hash.TASK_PLAY_ANIM, Game.Player.Character.Handle, "mp_common", "givetake1_b",
-                        6.0f, -6.0f, 2600, 48, 0f, false, false, false);
+                    Function.Call(Hash.TASK_PLAY_ANIM, Game.Player.Character.Handle, "mp_common", "givetake1_b", 6.0f, -6.0f, 2600, 48, 0f, false, false, false);
                 }
                 if (!target.IsDead && !SuspectAndEvidence.IsCuffed(target))
-                {
-                    Function.Call(Hash.TASK_PLAY_ANIM, target.Handle, "mp_common", "givetake1_a",
-                        6.0f, -6.0f, 2600, 48, 0f, false, false, false);
-                }
+                    Function.Call(Hash.TASK_PLAY_ANIM, target.Handle, "mp_common", "givetake1_a", 6.0f, -6.0f, 2600, 48, 0f, false, false, false);
             }
 
             string bacStr = string.Format("{0:0.00}%", rec.BacLevel);
             int level = rec.BacLevel >= 0.08 ? 2 : (rec.BacLevel >= 0.02 ? 1 : 0);
             string sub = rec.BacLevel >= 0.08 ? "OVER LEGAL LIMIT (DUI!)" : (rec.BacLevel >= 0.02 ? "LOW ALCOHOL DETECTED" : "PASS — SOBER");
-
             PoliceData.PlayRadioBeep();
             UiRenderer.ShowLabDevice("BREATHALYZER (PAS)", rec.FullName, bacStr, sub, level, 2600, 6500);
-            PoliceData.Subtitle("~b~Officer:~w~ Take a deep breath and blow steadily into the tube...", 2600);
+            PoliceData.Subtitle("~b~Officer:~w~ Take a deep breath and blow steadily...", 2600);
         }
 
         public static void RunOralSwabOn(Ped target, PedRecord rec)
         {
-            if (target == null || !target.Exists() || rec == null)
-            {
-                PoliceData.Notify("~y~No subject nearby for oral swab.");
-                return;
-            }
-
-            PoliceData.LastInspectedPed = rec;
-            rec.SwabTested = true;
+            if (target == null || !target.Exists() || rec == null) { PoliceData.Notify("~y~No subject nearby."); return; }
+            PoliceData.LastInspectedPed = rec; rec.SwabTested = true;
 
             Function.Call(Hash.REQUEST_ANIM_DICT, "mp_common");
             int wait = Game.GameTime;
-            while (!Function.Call<bool>(Hash.HAS_ANIM_DICT_LOADED, "mp_common") && Game.GameTime - wait < 300)
-                Script.Wait(15);
-
+            while (!Function.Call<bool>(Hash.HAS_ANIM_DICT_LOADED, "mp_common") && Game.GameTime - wait < 300) Script.Wait(15);
             if (Function.Call<bool>(Hash.HAS_ANIM_DICT_LOADED, "mp_common"))
             {
                 if (!Game.Player.Character.IsInVehicle())
-                    Function.Call(Hash.TASK_PLAY_ANIM, Game.Player.Character.Handle, "mp_common", "givetake1_b",
-                        6.0f, -6.0f, 2600, 48, 0f, false, false, false);
+                    Function.Call(Hash.TASK_PLAY_ANIM, Game.Player.Character.Handle, "mp_common", "givetake1_b", 6.0f, -6.0f, 2600, 48, 0f, false, false, false);
                 if (!target.IsDead && !SuspectAndEvidence.IsCuffed(target))
-                    Function.Call(Hash.TASK_PLAY_ANIM, target.Handle, "mp_common", "givetake1_a",
-                        6.0f, -6.0f, 2600, 48, 0f, false, false, false);
+                    Function.Call(Hash.TASK_PLAY_ANIM, target.Handle, "mp_common", "givetake1_a", 6.0f, -6.0f, 2600, 48, 0f, false, false, false);
             }
 
             bool pos = rec.OralSwabResult != "Negative";
             PoliceData.PlayRadioBeep();
-            UiRenderer.ShowLabDevice("ORAL SWAB TEST", rec.FullName,
-                pos ? rec.OralSwabResult.ToUpper() : "NEGATIVE",
-                pos ? "CONTROLLED SUBSTANCE POSITIVE" : "ALL PANELS CLEAR",
-                pos ? 2 : 0, 2800, 6500);
-            PoliceData.Subtitle("~b~Officer:~w~ Swab the inside of your cheek for a moment...", 2600);
+            UiRenderer.ShowLabDevice("ORAL SWAB TEST", rec.FullName, pos ? rec.OralSwabResult.ToUpper() : "NEGATIVE",
+                pos ? "CONTROLLED SUBSTANCE POSITIVE" : "ALL PANELS CLEAR", pos ? 2 : 0, 2800, 6500);
+            PoliceData.Subtitle("~b~Officer:~w~ Swab the inside of your cheek...", 2600);
         }
 
         public static void TickSlow()
@@ -134,16 +146,24 @@ namespace BlueLineLSPDFR
             Vehicle playerCruiser = (player.IsInVehicle() && player.CurrentVehicle != null && player.CurrentVehicle.ClassType == VehicleClass.Emergency)
                 ? player.CurrentVehicle : null;
 
-            if (State == StopState.None || State == StopState.Pursuit)
-            {
-                _muteSirenAtMs = 0; _chirpCruiser = null;
-                if (playerCruiser != null) Function.Call((Hash)HASH_SET_MUTED_SIRENS, playerCruiser.Handle, false);
-            }
-            else if (_muteSirenAtMs > 0 && now >= _muteSirenAtMs)
+            // End brief traffic-stop chirp cleanly into LIGHTS ONLY (silent!)
+            if (_muteSirenAtMs > 0 && now >= _muteSirenAtMs)
             {
                 _muteSirenAtMs = 0;
-                if (_chirpCruiser != null && _chirpCruiser.Exists())
+                if (_chirpCruiser != null && _chirpCruiser.Exists() && SirenStage == 1)
+                {
+                    _chirpCruiser.IsSirenActive = true;
                     Function.Call((Hash)HASH_SET_MUTED_SIRENS, _chirpCruiser.Handle, true);
+                }
+                _chirpCruiser = null;
+            }
+            else if (playerCruiser != null && _muteSirenAtMs == 0)
+            {
+                // Enforce user's chosen SirenStage reliably without ever overriding it!
+                if (SirenStage == 1 && playerCruiser.IsSirenActive)
+                    Function.Call((Hash)HASH_SET_MUTED_SIRENS, playerCruiser.Handle, true);
+                else if (SirenStage == 2 && playerCruiser.IsSirenActive)
+                    Function.Call((Hash)HASH_SET_MUTED_SIRENS, playerCruiser.Handle, false);
             }
 
             if (AlprEnabled && State == StopState.None && playerCruiser != null && now - _lastAlprScanTime > 1000)
@@ -192,10 +212,7 @@ namespace BlueLineLSPDFR
                 }
                 if (TargetBlip == null || !TargetBlip.Exists())
                 {
-                    TargetBlip = TargetVehicle.AddBlip();
-                    TargetBlip.Color = BlipColor.Red;
-                    TargetBlip.Scale = 1.0f;
-                    TargetBlip.Name = "Stopped Vehicle";
+                    TargetBlip = TargetVehicle.AddBlip(); TargetBlip.Color = BlipColor.Red; TargetBlip.Scale = 1.0f; TargetBlip.Name = "Stopped Vehicle";
                 }
                 if (State == StopState.Stopped && !_occupantsAlerted && !player.IsInVehicle() && player.Position.DistanceTo(TargetVehicle.Position) < 4.2f)
                 {
@@ -218,10 +235,7 @@ namespace BlueLineLSPDFR
                     return;
                 }
                 if (TargetBlip != null && TargetBlip.Exists() && now - _lastPursuitBlipUpdate > 450)
-                {
-                    _lastPursuitBlipUpdate = now;
                     TargetBlip.Position = TargetDriver.Position;
-                }
             }
         }
 
@@ -242,9 +256,7 @@ namespace BlueLineLSPDFR
                 if (rec == null || rec.AlprFlagged) continue;
                 if (rec.IsStolen || rec.OwnerLicense != LicenseStatus.Valid || !rec.RegistrationValid)
                 {
-                    rec.AlprFlagged = true;
-                    PoliceData.AlprHitsCount++;
-                    PoliceData.RecentAlprHits.Insert(0, rec);
+                    rec.AlprFlagged = true; PoliceData.AlprHitsCount++; PoliceData.RecentAlprHits.Insert(0, rec);
                     if (PoliceData.RecentAlprHits.Count > 15) PoliceData.RecentAlprHits.RemoveAt(15);
                     LastAlprPlate = rec.Plate; LastAlprModel = rec.ModelName;
                     if (rec.IsStolen) { LastAlprStatus = "STOLEN"; LastAlprLevel = 2; }
@@ -280,7 +292,7 @@ namespace BlueLineLSPDFR
             Ped player = Game.Player.Character;
             if (!player.IsInVehicle() || player.CurrentVehicle == null)
             {
-                PoliceData.Notify("~y~Get in your cruiser behind a vehicle to initiate a traffic stop.");
+                PoliceData.Notify("~y~Get in your cruiser behind a vehicle.");
                 return;
             }
             Vehicle cruiser = player.CurrentVehicle;
@@ -296,21 +308,18 @@ namespace BlueLineLSPDFR
                 if (Vector3.Dot(cruiser.ForwardVector, toCar * (1f / dist)) < 0.30f) continue;
                 bestDist = dist; best = v;
             }
-            if (best == null) { PoliceData.Notify("~y~No vehicle detected ahead of your cruiser."); return; }
+            if (best == null) { PoliceData.Notify("~y~No vehicle detected ahead."); return; }
             TriggerTrafficStopSirenChirp(cruiser);
             BeginTrafficStop(best, "Traffic Violation");
         }
 
         public static void BeginTrafficStop(Vehicle v, string reason)
         {
-            TargetVehicle = v;
-            TargetDriver = v.Driver;
+            TargetVehicle = v; TargetDriver = v.Driver;
             TargetVehicleRec = PoliceData.GetOrCreateVehicleRecord(v, TargetDriver);
             TargetDriverRec = PoliceData.GetOrCreatePedRecord(TargetDriver);
-            PoliceData.LastInspectedVehicle = TargetVehicleRec;
-            PoliceData.LastInspectedPed = TargetDriverRec;
-            PoliceData.StopsCount++;
-            PoliceData.PlatesRunCount++;
+            PoliceData.LastInspectedVehicle = TargetVehicleRec; PoliceData.LastInspectedPed = TargetDriverRec;
+            PoliceData.StopsCount++; PoliceData.PlatesRunCount++;
 
             Function.Call(Hash.SET_ENTITY_AS_MISSION_ENTITY, TargetVehicle.Handle, true, true);
             if (TargetDriver != null && TargetDriver.Exists())
@@ -327,10 +336,7 @@ namespace BlueLineLSPDFR
             _pulloverStartMs = Game.GameTime; State = StopState.PullingOver;
 
             if (TargetBlip != null && TargetBlip.Exists()) TargetBlip.Delete();
-            TargetBlip = TargetVehicle.AddBlip();
-            TargetBlip.Color = BlipColor.Red;
-            TargetBlip.Scale = 1.0f;
-            TargetBlip.Name = "Stopped Vehicle";
+            TargetBlip = TargetVehicle.AddBlip(); TargetBlip.Color = BlipColor.Red; TargetBlip.Scale = 1.0f; TargetBlip.Name = "Stopped Vehicle";
 
             if (TargetDriver != null && TargetDriver.Exists())
             {
@@ -351,10 +357,7 @@ namespace BlueLineLSPDFR
                     Vector3 nodeRight = new Vector3((float)Math.Cos(rad), (float)Math.Sin(rad), 0f);
                     _pulloverSpot = nodePos + nodeRight * 2.0f;
                 }
-                else
-                {
-                    _pulloverSpot = TargetVehicle.Position + TargetVehicle.ForwardVector * 16f + TargetVehicle.RightVector * 1.8f;
-                }
+                else _pulloverSpot = TargetVehicle.Position + TargetVehicle.ForwardVector * 16f + TargetVehicle.RightVector * 1.8f;
 
                 float slowSpeed = Math.Max(4.5f, Math.Min(9f, TargetVehicle.Speed * 0.50f));
                 Function.Call(Hash.TASK_VEHICLE_DRIVE_TO_COORD, TargetDriver.Handle, TargetVehicle.Handle,
@@ -368,8 +371,7 @@ namespace BlueLineLSPDFR
         {
             if (TargetDriver == null || !TargetDriver.Exists()) return;
             State = StopState.Pursuit;
-            Vehicle pv = DutyAndTrunk.GetPlayerPatrolVehicle();
-            if (pv != null && pv.Exists()) { Function.Call((Hash)HASH_SET_MUTED_SIRENS, pv.Handle, false); pv.IsSirenActive = true; }
+            SetSirenStage(2); // Full Lights + Siren for Code 3 Pursuit!
             PoliceData.PlayDispatchTone();
             PoliceData.Notify("~r~[CODE 99 / PURSUIT]~w~ " + message);
 
@@ -391,6 +393,7 @@ namespace BlueLineLSPDFR
         {
             if (TargetDriver == null || !TargetDriver.Exists()) return;
             State = StopState.Pursuit;
+            SetSirenStage(1);
             PoliceData.PlayDispatchTone();
             PoliceData.Notify("~r~[SHOTS FIRED]~w~ Suspect drew a weapon!");
             if (TargetVehicle != null && TargetVehicle.Exists()) Function.Call(Hash.SET_VEHICLE_HANDBRAKE, TargetVehicle.Handle, false);
@@ -419,8 +422,7 @@ namespace BlueLineLSPDFR
         public static void AskForIDAndExplain()
         {
             if (TargetDriverRec == null || TargetVehicleRec == null) { PoliceData.Notify("~y~No active traffic stop driver."); return; }
-            PoliceData.LastInspectedPed = TargetDriverRec;
-            PoliceData.LastInspectedVehicle = TargetVehicleRec;
+            PoliceData.LastInspectedPed = TargetDriverRec; PoliceData.LastInspectedVehicle = TargetVehicleRec;
             Function.Call(Hash.REQUEST_ANIM_DICT, "mp_common");
             int waitStart = Game.GameTime;
             while (!Function.Call<bool>(Hash.HAS_ANIM_DICT_LOADED, "mp_common") && Game.GameTime - waitStart < 300) Script.Wait(15);
@@ -441,9 +443,7 @@ namespace BlueLineLSPDFR
         public static void DismissTrafficStop()
         {
             UiRenderer.HideDocuments();
-            _muteSirenAtMs = 0;
-            Vehicle pv = DutyAndTrunk.GetPlayerPatrolVehicle();
-            if (pv != null && pv.Exists()) { Function.Call((Hash)HASH_SET_MUTED_SIRENS, pv.Handle, false); pv.IsSirenActive = false; }
+            SetSirenStage(0);
             if (TargetDriver != null && TargetDriver.Exists() && !TargetDriver.IsDead && !SuspectAndEvidence.IsCuffed(TargetDriver))
             {
                 TargetDriver.BlockPermanentEvents = false;
@@ -475,26 +475,31 @@ namespace BlueLineLSPDFR
 
         public static NativeMenu BuildMenu(ObjectPool pool)
         {
-            NativeMenu menu = new NativeMenu("Traffic Stop", "Curbside Stop & DUI");
+            NativeMenu menu = new NativeMenu("Traffic Stop", "Curbside Stop & Lights");
             pool.Add(menu);
 
-            NativeCheckboxItem alprToggle = new NativeCheckboxItem("Passive ALPR Scanner", "Live radar strip & plate alerts.", AlprEnabled);
+            NativeListItem<string> sirenMode = new NativeListItem<string>("Lights / Siren (or F10)", "Switch OFF, Lights Only, or Full Siren.",
+                new string[] { "OFF", "LIGHTS ONLY (Silent)", "LIGHTS + SIREN" });
+            sirenMode.Activated += (s, e) => SetSirenStage(sirenMode.SelectedIndex);
+            menu.Add(sirenMode);
+
+            NativeCheckboxItem alprToggle = new NativeCheckboxItem("Passive ALPR Scanner", "Live radar strip & alerts.", AlprEnabled);
             alprToggle.CheckboxChanged += (s, e) => AlprEnabled = alprToggle.Checked;
             menu.Add(alprToggle);
 
-            NativeItem startStop = new NativeItem("Start / Clear Traffic Stop", "Or hold Lights button behind car.");
+            NativeItem startStop = new NativeItem("Start / Clear Stop", "Or hold Lights behind car.");
             startStop.Activated += (s, e) => TryToggleTrafficStop();
             menu.Add(startStop);
 
-            NativeItem askId = new NativeItem("Ask for Documents (Photo ID)", "Shows Driver License, Reg & Insurance.");
+            NativeItem askId = new NativeItem("Ask for Documents (ID)", "Shows License, Reg & Insurance.");
             askId.Activated += (s, e) => { menu.Visible = false; AskForIDAndExplain(); };
             menu.Add(askId);
 
-            NativeItem breathItem = new NativeItem("DUI Breathalyzer (Animated)", "Digital BAC% test w/ animation.");
+            NativeItem breathItem = new NativeItem("DUI Breathalyzer", "Animated digital BAC% test.");
             breathItem.Activated += (s, e) => { menu.Visible = false; RunBreathalyzerOn(TargetDriver, TargetDriverRec); };
             menu.Add(breathItem);
 
-            NativeItem swabItem = new NativeItem("Narcotics Oral Swab (Animated)", "Tests for Fentanyl/Meth/Cocaine/THC.");
+            NativeItem swabItem = new NativeItem("Narcotics Oral Swab", "Checks Fentanyl/Meth/Cocaine/THC.");
             swabItem.Activated += (s, e) => { menu.Visible = false; RunOralSwabOn(TargetDriver, TargetDriverRec); };
             menu.Add(swabItem);
 
@@ -502,11 +507,11 @@ namespace BlueLineLSPDFR
             felonyOut.Activated += (s, e) => OrderOccupantsOut(true);
             menu.Add(felonyOut);
 
-            NativeItem normalOut = new NativeItem("Ask Driver to Step Out", "Calmly exit vehicle.");
+            NativeItem normalOut = new NativeItem("Driver Step Out", "Calmly exit vehicle.");
             normalOut.Activated += (s, e) => OrderOccupantsOut(false);
             menu.Add(normalOut);
 
-            NativeItem searchCar = new NativeItem("Search Stopped Vehicle", "Inspect seats & trunk.");
+            NativeItem searchCar = new NativeItem("Search Vehicle", "Inspect seats & trunk.");
             searchCar.Activated += (s, e) => SuspectAndEvidence.SearchVehicle(TargetVehicle);
             menu.Add(searchCar);
 
@@ -514,18 +519,15 @@ namespace BlueLineLSPDFR
             handPartner.Activated += (s, e) => PartnerAndBackup.PartnerHandleStop();
             menu.Add(handPartner);
 
-            NativeItem warnGo = new NativeItem("Verbal Warning & Release", "Log warning & dismiss driver.");
+            NativeItem warnGo = new NativeItem("Verbal Warning & Clear", "Log warning & release.");
             warnGo.Activated += (s, e) =>
             {
                 if (TargetDriverRec != null)
                 {
                     PoliceData.FileReport(new CaseReport
                     {
-                        OfficerName = PoliceData.OfficerName,
-                        SubjectName = TargetDriverRec.FullName,
-                        SubjectDOB = TargetDriverRec.DOB,
-                        Location = PoliceData.GetStreetName(Game.Player.Character.Position),
-                        Outcome = ReportOutcome.Warning,
+                        OfficerName = PoliceData.OfficerName, SubjectName = TargetDriverRec.FullName, SubjectDOB = TargetDriverRec.DOB,
+                        Location = PoliceData.GetStreetName(Game.Player.Character.Position), Outcome = ReportOutcome.Warning,
                         Narrative = "Traffic stop for " + StopReason + ". Issued verbal warning and released driver."
                     });
                 }
