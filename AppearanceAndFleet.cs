@@ -172,7 +172,7 @@ namespace BlueLineLSPDFR
             {
                 Function.Call(Hash.SET_PED_DEFAULT_COMPONENT_VARIATION, p.Handle);
                 if (hash == CurrentOutfit.Model) ApplyComponentsToPed(p, CurrentOutfit);
-                PoliceData.SetAsCop(p);
+                PoliceData.SetAsScriptedOfficer(p);
                 p.Armor = 100;
                 p.Weapons.Give(WeaponHash.CombatPistol, 150, false, true);
                 p.Weapons.Give(WeaponHash.StunGun, 1, true, true);
