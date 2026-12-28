@@ -32,6 +32,7 @@ namespace BlueLineLSPDFR
         public Vehicle Veh;
         public Ped CrewPed;
         public List<Ped> ExtraCrew = new List<Ped>();
+        public WeaponHash AssignedRifle = WeaponHash.Unarmed;
         public Entity TargetEntity;
         public Vector3 Destination;
         public Vector3 NavWaypoint;
@@ -116,6 +117,44 @@ namespace BlueLineLSPDFR
 
             spawnPos = SnapToStreet(probe);
             spawnHeading = Game.Player.Character.Heading;
+        }
+
+        private static Ped SpawnCleanDriver(PedHash hash, Vector3 pos, float heading)
+        {
+            Model m = new Model(hash);
+            m.Request(600);
+            if (!m.IsValid) m = new Model(PedHash.Cop01SMY);
+
+            Ped p = World.CreatePed(m, pos, heading);
+            if (p != null && p.Exists())
+            {
+                Function.Call(Hash.SET_PED_DEFAULT_COMPONENT_VARIATION, p.Handle);
+                if (hash == AppearanceAndFleet.CurrentOutfit.Model)
+                    AppearanceAndFleet.ApplyComponentsToPed(p, AppearanceAndFleet.CurrentOutfit);
+                p.Armor = 100;
+            }
+            return p;
+        }
+
+        private static void ArmOfficerForScene(Ped p, WeaponHash rifle)
+        {
+            if (p == null || !p.Exists() || p.IsDead) return;
+            PoliceData.SetAsScriptedOfficer(p);
+            p.Weapons.Give(WeaponHash.CombatPistol, 150, false, true);
+            p.Weapons.Give(WeaponHash.StunGun, 1, false, true);
+            if (rifle != WeaponHash.Unarmed)
+                p.Weapons.Give(rifle, 240, false, true);
+        }
+
+        private static void ArmUnitForAction(DispatchedUnit u)
+        {
+            if (!IsGroundPolice(u.Role) && u.Role != ServiceRole.Transport) return;
+            ArmOfficerForScene(u.CrewPed, u.AssignedRifle);
+            if (u.Role != ServiceRole.K9Unit)
+            {
+                foreach (Ped ex in u.ExtraCrew)
+                    ArmOfficerForScene(ex, u.AssignedRifle);
+            }
         }
 
         private static void IssueEnRouteDriveTask(DispatchedUnit u, float speed)
@@ -232,6 +271,7 @@ namespace BlueLineLSPDFR
 
                 if (!IsGroundPolice(u.Role)) continue;
 
+                ArmUnitForAction(u);
                 u.TargetEntity = fleeingSuspect;
                 u.State = UnitState.Chasing;
                 Function.Call(Hash.SET_VEHICLE_HANDBRAKE, u.Veh.Handle, false);
@@ -406,10 +446,8 @@ namespace BlueLineLSPDFR
                 veh.IsSirenActive = true;
             }
 
-            Ped driver = IsGroundPolice(role) || role == ServiceRole.Transport
-                ? AppearanceAndFleet.SpawnOfficerByModel(pedHash, spawnPos + new Vector3(1f, 1f, 0f), spawnHeading, rifle)
-                : World.CreatePed(new Model(pedHash), spawnPos + new Vector3(1f, 1f, 0f), spawnHeading);
-
+            // Spawn driver cleanly just like EMS (no weapons / no player relationship override while driving)
+            Ped driver = SpawnCleanDriver(pedHash, spawnPos + new Vector3(1f, 1f, 0f), spawnHeading);
             if (driver == null || !driver.Exists()) { veh.Delete(); return; }
             driver.IsPersistent = true;
             driver.BlockPermanentEvents = true;
@@ -423,6 +461,7 @@ namespace BlueLineLSPDFR
                 State = UnitState.EnRoute,
                 Veh = veh,
                 CrewPed = driver,
+                AssignedRifle = rifle,
                 Destination = scenePos,
                 SpawnTime = Game.GameTime,
                 Arrived = false,
@@ -432,7 +471,7 @@ namespace BlueLineLSPDFR
             VehicleSeat[] seats = { VehicleSeat.Passenger, VehicleSeat.LeftRear, VehicleSeat.RightRear };
             for (int e = 0; e < extraOfficers && e < seats.Length; e++)
             {
-                Ped extra = AppearanceAndFleet.SpawnOfficerByModel(pedHash, spawnPos + new Vector3(2f + e, 1f, 0f), spawnHeading, rifle);
+                Ped extra = SpawnCleanDriver(pedHash, spawnPos + new Vector3(2f + e, 1f, 0f), spawnHeading);
                 if (extra != null && extra.Exists())
                 {
                     extra.IsPersistent = true;
@@ -468,6 +507,7 @@ namespace BlueLineLSPDFR
 
             if (pursuitActive)
             {
+                ArmUnitForAction(unit);
                 unit.TargetEntity = TrafficStopAndALPR.TargetDriver;
                 unit.State = UnitState.Chasing;
                 IssueChaseTask(unit, TrafficStopAndALPR.TargetDriver, slot);
@@ -636,6 +676,7 @@ namespace BlueLineLSPDFR
                 // Pursuit active: if ground police are not chasing, start chase
                 if (pursuitActive && IsGroundPolice(u.Role) && u.State != UnitState.Chasing)
                 {
+                    ArmUnitForAction(u);
                     u.TargetEntity = TrafficStopAndALPR.TargetDriver;
                     u.State = UnitState.Chasing;
                     Function.Call(Hash.SET_VEHICLE_HANDBRAKE, u.Veh.Handle, false);
@@ -666,6 +707,8 @@ namespace BlueLineLSPDFR
                     {
                         u.State = UnitState.OnScene;
                         u.ArrivedTime = now;
+                        ArmUnitForAction(u);
+
                         u.CrewPed.BlockPermanentEvents = false;
                         Function.Call(Hash.SET_BLOCKING_OF_NON_TEMPORARY_EVENTS, u.CrewPed.Handle, false);
                         foreach (Ped ex in u.ExtraCrew)
