@@ -11,9 +11,9 @@ namespace BlueLineLSPDFR
     public class StationLocation
     {
         public string Name;
-        public Vector3 Position;     // Office / Duty desk
-        public Vector3 ArmorySpot;   // Armory weapons/vest zone
-        public Vector3 GarageSpawn;  // Motor pool / garage spawn
+        public Vector3 Position;
+        public Vector3 ArmorySpot;
+        public Vector3 GarageSpawn;
         public float GarageHeading;
         public Blip MapBlip;
     }
@@ -22,6 +22,14 @@ namespace BlueLineLSPDFR
     {
         public static readonly List<StationLocation> Stations = new List<StationLocation>
         {
+            new StationLocation
+            {
+                Name = "Paleto Bay Sheriff's Office",
+                Position = new Vector3(-448.1f, 6012.5f, 31.7f),
+                ArmorySpot = new Vector3(-444.2f, 6016.2f, 31.7f),
+                GarageSpawn = new Vector3(-455.8f, 6001.2f, 31.3f),
+                GarageHeading = 315f
+            },
             new StationLocation
             {
                 Name = "Rockford Hills Police Station",
@@ -48,14 +56,6 @@ namespace BlueLineLSPDFR
             },
             new StationLocation
             {
-                Name = "Paleto Bay Sheriff's Office",
-                Position = new Vector3(-448.1f, 6012.5f, 31.7f),
-                ArmorySpot = new Vector3(-444.2f, 6016.2f, 31.7f),
-                GarageSpawn = new Vector3(-455.8f, 6001.2f, 31.3f),
-                GarageHeading = 315f
-            },
-            new StationLocation
-            {
                 Name = "Sandy Shores Sheriff's Office",
                 Position = new Vector3(1853.2f, 3686.5f, 34.2f),
                 ArmorySpot = new Vector3(1857.2f, 3689.5f, 34.2f),
@@ -66,6 +66,7 @@ namespace BlueLineLSPDFR
 
         public static Vehicle CurrentPatrolVehicle = null;
         private static int _tourniquetRemainingMs = 0;
+        private static int _lastInteriorCheckMs = 0;
 
         public static void InitializeBlips()
         {
@@ -75,7 +76,7 @@ namespace BlueLineLSPDFR
                 s.MapBlip = World.CreateBlip(s.Position);
                 s.MapBlip.Sprite = BlipSprite.PoliceStation;
                 s.MapBlip.Color = BlipColor.Blue;
-                s.MapBlip.IsShortRange = false; // Always visible on map!
+                s.MapBlip.IsShortRange = false;
                 s.MapBlip.Name = s.Name;
             }
         }
@@ -126,27 +127,59 @@ namespace BlueLineLSPDFR
             if (st == null) return;
             Ped player = Game.Player.Character;
             Vehicle pv = GetPlayerPatrolVehicle();
+            bool inCar = pv != null && pv.Exists() && player.IsInVehicle(pv);
+
+            Vector3 dest = inCar ? st.GarageSpawn : st.Position;
+            float hdg = inCar ? st.GarageHeading : 180f;
 
             Function.Call(Hash.DO_SCREEN_FADE_OUT, 350);
-            Script.Wait(400);
+            Script.Wait(380);
 
-            if (pv != null && pv.Exists() && player.IsInVehicle(pv))
+            Entity mover = inCar ? (Entity)pv : (Entity)player;
+            mover.IsPositionFrozen = true;
+
+            Function.Call(Hash.REQUEST_COLLISION_AT_COORD, dest.X, dest.Y, dest.Z);
+            Function.Call(Hash.SET_ENTITY_COORDS_NO_OFFSET, mover.Handle, dest.X, dest.Y, dest.Z + 1.0f, false, false, false);
+            mover.Heading = hdg;
+
+            // Wait cleanly until ground collision streams in so you NEVER fall through the map!
+            int start = Game.GameTime;
+            while (!Function.Call<bool>(Hash.HAS_COLLISION_LOADED_AROUND_ENTITY, mover.Handle) && Game.GameTime - start < 2200)
             {
-                pv.Position = st.GarageSpawn;
-                pv.Heading = st.GarageHeading;
+                Function.Call(Hash.REQUEST_COLLISION_AT_COORD, dest.X, dest.Y, dest.Z);
+                Script.Wait(40);
             }
-            else
+
+            OutputArgument outZ = new OutputArgument();
+            if (Function.Call<bool>(Hash.GET_GROUND_Z_FOR_3D_COORD, dest.X, dest.Y, dest.Z + 5.0f, outZ, false))
             {
-                player.Position = st.Position + new Vector3(0f, 0f, 0.2f);
-                if (pv != null && pv.Exists())
+                float groundZ = outZ.GetResult<float>();
+                if (groundZ > 1.0f)
                 {
-                    pv.Position = st.GarageSpawn;
-                    pv.Heading = st.GarageHeading;
+                    Function.Call(Hash.SET_ENTITY_COORDS_NO_OFFSET, mover.Handle, dest.X, dest.Y, groundZ + (inCar ? 0.6f : 1.0f), false, false, false);
                 }
             }
 
+            if (!inCar && pv != null && pv.Exists())
+            {
+                Function.Call(Hash.SET_ENTITY_COORDS_NO_OFFSET, pv.Handle, st.GarageSpawn.X, st.GarageSpawn.Y, st.GarageSpawn.Z + 0.5f, false, false, false);
+                pv.Heading = st.GarageHeading;
+            }
+
+            mover.IsPositionFrozen = false;
+            TryPinSheriffInterior(st.Position);
+
             Function.Call(Hash.DO_SCREEN_FADE_IN, 450);
             PoliceData.Notify("~b~[HQ Transfer]~w~ Arrived at ~g~" + st.Name);
+        }
+
+        private static void TryPinSheriffInterior(Vector3 pos)
+        {
+            int interiorId = Function.Call<int>(Hash.GET_INTERIOR_AT_COORDS, pos.X, pos.Y, pos.Z);
+            if (interiorId > 0)
+            {
+                Function.Call(Hash.PIN_INTERIOR_IN_MEMORY, interiorId);
+            }
         }
 
         public static void SpawnPatrolVehicle(string modelName, string label)
@@ -199,6 +232,16 @@ namespace BlueLineLSPDFR
 
         public static void UpdateMedicalTick(int deltaMs)
         {
+            if (Game.GameTime - _lastInteriorCheckMs > 3000)
+            {
+                _lastInteriorCheckMs = Game.GameTime;
+                StationLocation st = GetNearestStation(Game.Player.Character.Position);
+                if (st != null && Game.Player.Character.Position.DistanceTo(st.Position) < 45f)
+                {
+                    TryPinSheriffInterior(st.Position);
+                }
+            }
+
             if (!PoliceData.OnDuty) return;
             Ped player = Game.Player.Character;
             if (player.IsDead) { PoliceData.IsOfficerBleeding = false; _tourniquetRemainingMs = 0; return; }
@@ -287,7 +330,7 @@ namespace BlueLineLSPDFR
 
             string[] stNames = new string[Stations.Count];
             for (int i = 0; i < Stations.Count; i++) stNames[i] = Stations[i].Name;
-            NativeListItem<string> travelItem = new NativeListItem<string>("Fast-Travel Precinct", "Warp you & cruiser to any HQ (incl. Paleto Bay!).", stNames);
+            NativeListItem<string> travelItem = new NativeListItem<string>("Fast-Travel Precinct", "Warp cleanly to Paleto Bay or City HQ.", stNames);
             travelItem.Activated += (s, e) => { menu.Visible = false; FastTravelToStation(Stations[travelItem.SelectedIndex]); };
             menu.Add(travelItem);
 
