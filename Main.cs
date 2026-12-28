@@ -1,6 +1,5 @@
 using System;
 using System.Drawing;
-using System.Windows.Forms;
 using GTA;
 using GTA.Math;
 using GTA.Native;
@@ -26,7 +25,6 @@ namespace BlueLineLSPDFR
         public Main()
         {
             Tick += OnTick;
-            KeyDown += OnKeyDown;
             Aborted += OnAborted;
             Interval = 0;
 
@@ -208,18 +206,6 @@ namespace BlueLineLSPDFR
             else if (PoliceData.OnDuty && PoliceData.IsOfficerBleeding && !IsAnyMenuOpen())
             {
                 PoliceData.ShowHelpThisFrame("~r~BLEEDING:~w~ Open Duty/Trunk Menu to apply ~g~CAT Tourniquet~w~!");
-            }
-        }
-
-        private void OnKeyDown(object sender, KeyEventArgs e)
-        {
-            if (e.KeyCode == Keys.F4 || e.KeyCode == Keys.F9)
-            {
-                ToggleMainMenu();
-            }
-            else if (e.KeyCode == Keys.F5 && PoliceData.OnDuty)
-            {
-                VulcanMDT.MainMdtMenu.Visible = !VulcanMDT.MainMdtMenu.Visible;
             }
         }
 
