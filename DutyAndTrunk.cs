@@ -11,8 +11,8 @@ namespace BlueLineLSPDFR
     public class StationLocation
     {
         public string Name;
-        public Vector3 Position;     // Exterior front porch / duty marker
-        public Vector3 InteriorPos;  // Inside MLO shell (for PIN_INTERIOR & door unlocking)
+        public Vector3 Position;     // Exterior porch / sidewalk duty marker
+        public Vector3 InteriorPos;  // Inside MLO shell
         public Vector3 ArmorySpot;
         public Vector3 GarageSpawn;
         public float GarageHeading;
@@ -26,28 +26,28 @@ namespace BlueLineLSPDFR
             new StationLocation
             {
                 Name = "Paleto Bay Sheriff's Office",
-                Position = new Vector3(-448.1f, 6012.5f, 31.7f),
+                Position = new Vector3(-447.6f, 6014.4f, 31.7f),
                 InteriorPos = new Vector3(-445.25f, 6013.16f, 30.72f),
                 ArmorySpot = new Vector3(-440.5f, 6011.2f, 31.7f),
-                GarageSpawn = new Vector3(-455.8f, 6001.2f, 31.3f),
+                GarageSpawn = new Vector3(-460.5f, 6008.2f, 31.3f),
                 GarageHeading = 315f
             },
             new StationLocation
             {
                 Name = "Rockford Hills Police Station",
-                Position = new Vector3(-560.8f, -134.0f, 38.0f),
+                Position = new Vector3(-561.4f, -135.2f, 38.0f),
                 InteriorPos = Vector3.Zero,
                 ArmorySpot = new Vector3(-557.2f, -130.5f, 38.0f),
-                GarageSpawn = new Vector3(-569.2f, -124.8f, 37.6f),
+                GarageSpawn = new Vector3(-572.5f, -128.0f, 37.6f),
                 GarageHeading = 210f
             },
             new StationLocation
             {
                 Name = "Vinewood Police Station",
-                Position = new Vector3(638.5f, 1.8f, 82.8f),
+                Position = new Vector3(639.8f, 1.8f, 82.8f),
                 InteriorPos = Vector3.Zero,
                 ArmorySpot = new Vector3(642.5f, 5.2f, 82.8f),
-                GarageSpawn = new Vector3(626.5f, 14.2f, 82.8f),
+                GarageSpawn = new Vector3(624.5f, 14.5f, 82.8f),
                 GarageHeading = 250f
             },
             new StationLocation
@@ -62,10 +62,10 @@ namespace BlueLineLSPDFR
             new StationLocation
             {
                 Name = "Sandy Shores Sheriff's Office",
-                Position = new Vector3(1853.2f, 3686.5f, 34.2f),
+                Position = new Vector3(1851.5f, 3683.8f, 34.2f),
                 InteriorPos = new Vector3(1854.25f, 3686.74f, 33.27f),
                 ArmorySpot = new Vector3(1857.2f, 3689.5f, 34.2f),
-                GarageSpawn = new Vector3(1862.5f, 3681.5f, 33.7f),
+                GarageSpawn = new Vector3(1866.0f, 3678.5f, 33.7f),
                 GarageHeading = 210f
             }
         };
@@ -76,6 +76,9 @@ namespace BlueLineLSPDFR
 
         public static void InitializeBlips()
         {
+            // Request Paleto Bay Sheriff's interior IPL on startup
+            Function.Call(Hash.REQUEST_IPL, "hei_cs1_16_interior_v_sheriff2_milo_");
+
             foreach (StationLocation s in Stations)
             {
                 if (s.MapBlip != null && s.MapBlip.Exists()) continue;
@@ -136,7 +139,7 @@ namespace BlueLineLSPDFR
             bool inCar = pv != null && pv.Exists() && player.IsInVehicle(pv);
 
             Vector3 dest = inCar ? st.GarageSpawn : st.Position;
-            float hdg = inCar ? st.GarageHeading : 180f;
+            float hdg = inCar ? st.GarageHeading : 135f;
 
             Function.Call(Hash.DO_SCREEN_FADE_OUT, 350);
             Script.Wait(380);
@@ -145,7 +148,7 @@ namespace BlueLineLSPDFR
             mover.IsPositionFrozen = true;
 
             Function.Call(Hash.REQUEST_COLLISION_AT_COORD, dest.X, dest.Y, dest.Z);
-            Function.Call(Hash.SET_ENTITY_COORDS_NO_OFFSET, mover.Handle, dest.X, dest.Y, dest.Z + 1.0f, false, false, false);
+            Function.Call(Hash.SET_ENTITY_COORDS_NO_OFFSET, mover.Handle, dest.X, dest.Y, dest.Z + 0.6f, false, false, false);
             mover.Heading = hdg;
 
             int start = Game.GameTime;
@@ -155,17 +158,20 @@ namespace BlueLineLSPDFR
                 Script.Wait(40);
             }
 
+            // Clamp ground Z strictly within 1.5m of dest.Z so it NEVER snaps onto a roof!
             OutputArgument outZ = new OutputArgument();
-            if (Function.Call<bool>(Hash.GET_GROUND_Z_FOR_3D_COORD, dest.X, dest.Y, dest.Z + 5.0f, outZ, false))
+            float finalZ = dest.Z;
+            if (Function.Call<bool>(Hash.GET_GROUND_Z_FOR_3D_COORD, dest.X, dest.Y, dest.Z + 1.2f, outZ, false))
             {
-                float groundZ = outZ.GetResult<float>();
-                if (groundZ > 1.0f)
-                    Function.Call(Hash.SET_ENTITY_COORDS_NO_OFFSET, mover.Handle, dest.X, dest.Y, groundZ + (inCar ? 0.6f : 1.0f), false, false, false);
+                float gz = outZ.GetResult<float>();
+                if (gz > 1.0f && Math.Abs(gz - dest.Z) < 1.5f)
+                    finalZ = gz;
             }
+            Function.Call(Hash.SET_ENTITY_COORDS_NO_OFFSET, mover.Handle, dest.X, dest.Y, finalZ + (inCar ? 0.5f : 0.8f), false, false, false);
 
             if (!inCar && pv != null && pv.Exists())
             {
-                Function.Call(Hash.SET_ENTITY_COORDS_NO_OFFSET, pv.Handle, st.GarageSpawn.X, st.GarageSpawn.Y, st.GarageSpawn.Z + 0.5f, false, false, false);
+                Function.Call(Hash.SET_ENTITY_COORDS_NO_OFFSET, pv.Handle, st.GarageSpawn.X, st.GarageSpawn.Y, st.GarageSpawn.Z + 0.4f, false, false, false);
                 pv.Heading = st.GarageHeading;
             }
 
@@ -180,6 +186,8 @@ namespace BlueLineLSPDFR
         {
             if (st == null || st.InteriorPos == Vector3.Zero) return;
 
+            Function.Call(Hash.REQUEST_IPL, "hei_cs1_16_interior_v_sheriff2_milo_");
+
             int interiorId = Function.Call<int>(Hash.GET_INTERIOR_AT_COORDS, st.InteriorPos.X, st.InteriorPos.Y, st.InteriorPos.Z);
             if (interiorId > 0)
             {
@@ -187,7 +195,6 @@ namespace BlueLineLSPDFR
                 Function.Call(Hash.REFRESH_INTERIOR, interiorId);
             }
 
-            // Unlock all nearby door props cleanly without external ASI needed
             Prop[] props = World.GetNearbyProps(st.InteriorPos, 16f);
             foreach (Prop pr in props)
             {
@@ -201,7 +208,7 @@ namespace BlueLineLSPDFR
         public static void EnterOrExitPaletoSheriff()
         {
             Ped player = Game.Player.Character;
-            StationLocation paleto = Stations[0]; // Paleto Bay Sheriff's Office
+            StationLocation paleto = Stations[0];
             if (player.Position.DistanceTo(paleto.InteriorPos) > 45f)
             {
                 FastTravelToStation(paleto);
@@ -210,9 +217,9 @@ namespace BlueLineLSPDFR
 
             UnlockStationInteriorAndDoors(paleto);
             bool currentlyInside = player.Position.DistanceTo(paleto.InteriorPos) < 5.5f;
-            Vector3 target = currentlyInside ? paleto.Position + new Vector3(-2.5f, 1.5f, 0.2f) : paleto.InteriorPos + new Vector3(0f, 0f, 1.0f);
+            Vector3 target = currentlyInside ? paleto.Position : new Vector3(-443.8f, 6012.2f, 31.7f);
             Function.Call(Hash.SET_ENTITY_COORDS_NO_OFFSET, player.Handle, target.X, target.Y, target.Z, false, false, false);
-            PoliceData.Notify(currentlyInside ? "~b~Stepped outside Paleto Bay Sheriff's Office." : "~g~Entered Paleto Bay Sheriff's Office (v_sheriff2).");
+            PoliceData.Notify(currentlyInside ? "~b~Stepped outside Paleto Bay Sheriff's Office." : "~g~Entered Paleto Bay Sheriff's Office.");
         }
 
         public static void SpawnPatrolVehicle(string modelName, string label)
