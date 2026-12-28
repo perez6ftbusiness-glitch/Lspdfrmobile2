@@ -22,7 +22,7 @@ namespace BlueLineLSPDFR
         private const int VK_ESCAPE = 0x1B;
 
         public static bool IsVisible = false;
-        public static NativeMenu MainMdtMenu; // Compatibility handle for legacy menu links
+        public static NativeMenu MainMdtMenu;
 
         private static readonly string[] Tabs = { "OVERVIEW", "PED ID", "VEHICLES", "ALPR HITS", "REPORT", "DOCKET" };
         private static int _activeTab = 0;
@@ -33,13 +33,13 @@ namespace BlueLineLSPDFR
         private static readonly List<ChargeDef> _draftCharges = new List<ChargeDef>();
         private static ReportOutcome _draftOutcome = ReportOutcome.Citation;
 
-        // Tablet screen bounds (fits cleanly between Keypad and D-Pad, above Minimap on iPad 4:3)
-        private const float TLeft = 0.095f;
+        // Shifted slightly right (0.118f) to stay completely clear of in-car camera icons
+        private const float TLeft = 0.118f;
         private const float TTop = 0.112f;
-        private const float TWidth = 0.495f;
+        private const float TWidth = 0.478f;
         private const float THeight = 0.638f;
 
-        private const float NavW = 0.092f;
+        private const float NavW = 0.088f;
         private const float HeaderH = 0.052f;
         private const float FooterH = 0.032f;
 
@@ -57,6 +57,7 @@ namespace BlueLineLSPDFR
 
         public static void Open(int tabIndex = 0)
         {
+            UiRenderer.HideDocuments();
             _activeTab = Math.Max(0, Math.Min(Tabs.Length - 1, tabIndex));
             _selectedIndex = 0;
             _openedAtMs = Game.GameTime;
@@ -83,7 +84,6 @@ namespace BlueLineLSPDFR
 
         public static void Process()
         {
-            // Redirect any legacy LemonUI menu open straight into our dark-mode tablet
             if (MainMdtMenu != null && MainMdtMenu.Visible)
             {
                 MainMdtMenu.Visible = false;
@@ -99,7 +99,6 @@ namespace BlueLineLSPDFR
 
         private static void BlockGameControlsWhileOpen()
         {
-            // Prevent accidental punch/shoot/phone/menu while tapping arrows inside tablet
             Function.Call(Hash.DISABLE_CONTROL_ACTION, 0, (int)Control.Attack, true);
             Function.Call(Hash.DISABLE_CONTROL_ACTION, 0, (int)Control.Aim, true);
             Function.Call(Hash.DISABLE_CONTROL_ACTION, 0, (int)Control.MeleeAttackLight, true);
@@ -182,11 +181,11 @@ namespace BlueLineLSPDFR
 
         private static int GetRowCountForActiveTab()
         {
-            if (_activeTab == 0) return 3; // Accept call, Run Nearest Ped, Run Nearest Plate
+            if (_activeTab == 0) return 3;
             if (_activeTab == 1) return Math.Max(1, PoliceData.PedCache.Count);
             if (_activeTab == 2) return Math.Max(1, PoliceData.VehicleCache.Count);
             if (_activeTab == 3) return Math.Max(1, PoliceData.RecentAlprHits.Count);
-            if (_activeTab == 4) return 2 + PoliceData.PenalCode.Count; // Outcome row + Submit row + Penal Code list
+            if (_activeTab == 4) return 2 + PoliceData.PenalCode.Count;
             if (_activeTab == 5) return Math.Max(1, PoliceData.Reports.Count);
             return 1;
         }
@@ -325,21 +324,18 @@ namespace BlueLineLSPDFR
 
         private static void DrawTablet()
         {
-            // Subtle outer tablet bezel + top blue accent bar
             UiRenderer.Card(TLeft, TTop, TWidth, THeight, UiRenderer.BgPanel, UiRenderer.BorderDim);
             UiRenderer.RectTopLeft(TLeft, TTop, TWidth, 0.0045f, UiRenderer.AccentBlue);
 
-            // Header bar
             UiRenderer.RectTopLeft(TLeft, TTop + 0.0045f, TWidth, HeaderH - 0.0045f, UiRenderer.BgBezel);
             UiRenderer.Text("VULCAN MDT", TLeft + 0.012f, TTop + 0.011f, 0.34f, UiRenderer.TextPrimary, 4, 1);
-            UiRenderer.Text("//  " + PoliceData.Callsign + "  •  " + PoliceData.OfficerName, TLeft + 0.098f, TTop + 0.016f, 0.24f, UiRenderer.TextMuted, 0, 1);
+            UiRenderer.Text("//  " + PoliceData.Callsign + "  •  " + PoliceData.OfficerName, TLeft + 0.098f, TTop + 0.016f, 0.23f, UiRenderer.TextMuted, 0, 1);
 
             string clock = string.Format("{0:D2}:{1:D2}",
                 Function.Call<int>(Hash.GET_CLOCK_HOURS),
                 Function.Call<int>(Hash.GET_CLOCK_MINUTES));
             UiRenderer.Badge(clock, TLeft + TWidth - 0.056f, TTop + 0.014f, 0.046f, 0.025f, UiRenderer.BadgeBgBlue, UiRenderer.AccentBlue);
 
-            // Left navigation rail
             float bodyTop = TTop + HeaderH;
             float bodyH = THeight - HeaderH - FooterH;
             UiRenderer.RectTopLeft(TLeft, bodyTop, NavW, bodyH, UiRenderer.BgNav);
@@ -354,10 +350,9 @@ namespace BlueLineLSPDFR
                     UiRenderer.RectTopLeft(TLeft + 0.005f, tabY, NavW - 0.010f, 0.041f, UiRenderer.BgNavActive);
                     UiRenderer.RectTopLeft(TLeft + 0.005f, tabY, 0.003f, 0.041f, UiRenderer.AccentBlue);
                 }
-                UiRenderer.Text(Tabs[i], TLeft + 0.014f, tabY + 0.011f, 0.24f, active ? UiRenderer.TextPrimary : UiRenderer.TextMuted, 4, 1);
+                UiRenderer.Text(Tabs[i], TLeft + 0.013f, tabY + 0.011f, 0.23f, active ? UiRenderer.TextPrimary : UiRenderer.TextMuted, 4, 1);
             }
 
-            // Content panel area
             float cLeft = TLeft + NavW + 0.010f;
             float cTop = bodyTop + 0.012f;
             float cW = TWidth - NavW - 0.020f;
@@ -370,19 +365,17 @@ namespace BlueLineLSPDFR
             else if (_activeTab == 4) DrawReportTab(cLeft, cTop, cW, cH);
             else if (_activeTab == 5) DrawDocketTab(cLeft, cTop, cW, cH);
 
-            // Footer hint bar
             float fTop = TTop + THeight - FooterH;
             UiRenderer.RectTopLeft(TLeft, fTop, TWidth, FooterH, UiRenderer.BgBezel);
             UiRenderer.RectTopLeft(TLeft, fTop, TWidth, 0.0014f, UiRenderer.BorderDim);
-            UiRenderer.Text("LEFT/RIGHT: Tabs   •   UP/DOWN: Select Row   •   CHECK/ENTER: Action   •   X / B / F7: Close",
-                TLeft + TWidth * 0.5f, fTop + 0.008f, 0.21f, UiRenderer.TextMuted, 0, 0);
+            UiRenderer.Text("L/R: Tabs   •   U/D: Select   •   CHECK: Action   •   X / F7: Close",
+                TLeft + TWidth * 0.5f, fTop + 0.008f, 0.20f, UiRenderer.TextMuted, 0, 0);
         }
 
         private static void DrawOverviewTab(float x, float y, float w, float h)
         {
             UiRenderer.Text("SHIFT DASHBOARD", x, y, 0.28f, UiRenderer.TextPrimary, 4, 1);
 
-            // 4 stat tiles
             float gap = 0.008f;
             float tileW = (w - gap * 3f) / 4f;
             float tileY = y + 0.030f;
@@ -393,7 +386,6 @@ namespace BlueLineLSPDFR
             DrawStatTile(x + (tileW + gap) * 2, tileY, tileW, tileH, "ALPR HITS", PoliceData.AlprHitsCount.ToString(), UiRenderer.StatusAmber);
             DrawStatTile(x + (tileW + gap) * 3, tileY, tileW, tileH, "ARRESTS", PoliceData.ArrestsCount.ToString(), UiRenderer.StatusRed);
 
-            // Active Callout Card
             float callY = tileY + tileH + 0.016f;
             float callH = 0.138f;
             UiRenderer.Card(x, callY, w, callH, UiRenderer.BgCard, Callouts.ActiveType != CalloutType.None ? UiRenderer.StatusRed : UiRenderer.BorderDim);
@@ -409,7 +401,6 @@ namespace BlueLineLSPDFR
             UiRenderer.Text(UiRenderer.Clip(Callouts.CallTitle, 38), x + 0.010f, callY + 0.038f, 0.28f, UiRenderer.TextPrimary, 4, 1);
             UiRenderer.Text(UiRenderer.Clip(Callouts.CallDetails, 110), x + 0.010f, callY + 0.070f, 0.22f, UiRenderer.TextMuted, 0, 1, x + w - 0.012f);
 
-            // Quick Actions
             float actY = callY + callH + 0.018f;
             UiRenderer.Text("QUICK ACTIONS", x, actY, 0.23f, UiRenderer.TextMuted, 4, 1);
             string[] actions = {
@@ -422,7 +413,7 @@ namespace BlueLineLSPDFR
                 float ry = actY + 0.026f + i * 0.044f;
                 bool sel = _selectedIndex == i;
                 UiRenderer.Card(x, ry, w, 0.037f, sel ? UiRenderer.BgCardHover : UiRenderer.BgCard, sel ? UiRenderer.AccentBlue : UiRenderer.BorderDim);
-                UiRenderer.Text(actions[i], x + 0.012f, ry + 0.008f, 0.24f, UiRenderer.TextPrimary, 0, 1);
+                UiRenderer.Text(actions[i], x + 0.012f, ry + 0.008f, 0.23f, UiRenderer.TextPrimary, 0, 1);
                 if (sel) UiRenderer.Text("ENTER", x + w - 0.044f, ry + 0.009f, 0.20f, UiRenderer.AccentBlue, 4, 0);
             }
         }
@@ -442,12 +433,12 @@ namespace BlueLineLSPDFR
             if (list.Count == 0)
             {
                 UiRenderer.Card(x, y + 0.032f, w, 0.08f, UiRenderer.BgCard, UiRenderer.BorderDim);
-                UiRenderer.Text("No subjects scanned yet. Stop a car or go to OVERVIEW -> Run Nearest Ped ID.", x + 0.012f, y + 0.060f, 0.23f, UiRenderer.TextMuted, 0, 1);
+                UiRenderer.Text("No subjects scanned yet. Stop a car or go to OVERVIEW -> Run Nearest Ped ID.", x + 0.012f, y + 0.060f, 0.22f, UiRenderer.TextMuted, 0, 1);
                 return;
             }
 
             int sel = Math.Min(_selectedIndex, list.Count - 1);
-            float listW = w * 0.44f;
+            float listW = w * 0.41f;
             float cardX = x + listW + 0.012f;
             float cardW = w - listW - 0.012f;
 
@@ -462,34 +453,38 @@ namespace BlueLineLSPDFR
                 float ry = y + 0.032f + i * 0.050f;
                 bool active = idx == sel;
                 UiRenderer.Card(x, ry, listW, 0.043f, active ? UiRenderer.BgCardHover : UiRenderer.BgCard, active ? UiRenderer.AccentBlue : UiRenderer.BorderDim);
-                UiRenderer.Text(UiRenderer.Clip(r.FullName, 20), x + 0.008f, ry + 0.005f, 0.23f, UiRenderer.TextPrimary, 4, 1);
-                UiRenderer.Text("DOB " + r.DOB, x + 0.008f, ry + 0.023f, 0.19f, UiRenderer.TextMuted, 0, 1);
-                if (r.HasWarrant) UiRenderer.Badge("WRT", x + listW - 0.038f, ry + 0.010f, 0.032f, 0.021f, UiRenderer.BadgeBgRed, UiRenderer.StatusRed);
+                UiRenderer.Text(UiRenderer.Clip(r.FullName, 18), x + 0.008f, ry + 0.005f, 0.22f, UiRenderer.TextPrimary, 4, 1);
+                UiRenderer.Text("DOB " + r.DOB, x + 0.008f, ry + 0.023f, 0.18f, UiRenderer.TextMuted, 0, 1);
+                if (r.HasWarrant) UiRenderer.Badge("WRT", x + listW - 0.036f, ry + 0.010f, 0.030f, 0.021f, UiRenderer.BadgeBgRed, UiRenderer.StatusRed);
             }
 
-            // Detailed Right-Hand ID Card
+            // Detailed Right-Hand ID Card WITH LIVE FACE MUGSHOT!
             PedRecord d = list[sel];
-            UiRenderer.Card(cardX, y + 0.032f, cardW, 0.40f, UiRenderer.BgCard, d.HasWarrant ? UiRenderer.StatusRed : UiRenderer.BorderDim);
-            UiRenderer.Text(d.FullName.ToUpper(), cardX + 0.010f, y + 0.045f, 0.30f, UiRenderer.TextPrimary, 4, 1);
-            UiRenderer.Text(d.Gender + "  •  DOB: " + d.DOB, cardX + 0.010f, y + 0.078f, 0.22f, UiRenderer.TextMuted, 0, 1);
-            UiRenderer.Text("ADDR: " + d.Address, cardX + 0.010f, y + 0.102f, 0.22f, UiRenderer.TextMuted, 0, 1);
+            UiRenderer.Card(cardX, y + 0.032f, cardW, 0.42f, UiRenderer.BgCard, d.HasWarrant ? UiRenderer.StatusRed : UiRenderer.BorderDim);
+
+            UiRenderer.DrawPedMugshot(d.Handle, cardX + 0.010f, y + 0.044f, 0.058f, 0.094f);
+            float tx = cardX + 0.076f;
+            UiRenderer.Text(UiRenderer.Clip(d.FullName.ToUpper(), 16), tx, y + 0.044f, 0.25f, UiRenderer.TextPrimary, 4, 1);
+            UiRenderer.Text(d.Gender, tx, y + 0.072f, 0.20f, UiRenderer.TextMuted, 0, 1);
+            UiRenderer.Text("DOB: " + d.DOB, tx, y + 0.092f, 0.20f, UiRenderer.TextMuted, 0, 1);
+            UiRenderer.Text(UiRenderer.Clip(d.Address, 18), tx, y + 0.112f, 0.18f, UiRenderer.TextMuted, 0, 1);
 
             bool licOk = d.License == LicenseStatus.Valid;
-            UiRenderer.Badge("LIC: " + d.License.ToString().ToUpper(), cardX + 0.010f, y + 0.140f, cardW - 0.020f, 0.028f,
+            UiRenderer.Badge("LIC: " + d.License.ToString().ToUpper(), cardX + 0.010f, y + 0.152f, cardW - 0.020f, 0.028f,
                 licOk ? UiRenderer.BadgeBgGreen : UiRenderer.BadgeBgAmber, licOk ? UiRenderer.StatusGreen : UiRenderer.StatusAmber);
 
-            UiRenderer.Badge(d.HasWarrant ? "ACTIVE WARRANT" : "NO WARRANTS", cardX + 0.010f, y + 0.176f, cardW - 0.020f, 0.028f,
+            UiRenderer.Badge(d.HasWarrant ? "ACTIVE WARRANT" : "NO WARRANTS", cardX + 0.010f, y + 0.188f, cardW - 0.020f, 0.028f,
                 d.HasWarrant ? UiRenderer.BadgeBgRed : UiRenderer.BadgeBgGreen, d.HasWarrant ? UiRenderer.StatusRed : UiRenderer.StatusGreen);
 
-            UiRenderer.Badge(d.OnProbation ? "ON PROBATION" : "NO PROBATION", cardX + 0.010f, y + 0.212f, cardW - 0.020f, 0.028f,
+            UiRenderer.Badge(d.OnProbation ? "ON PROBATION" : "NO PROBATION", cardX + 0.010f, y + 0.224f, cardW - 0.020f, 0.028f,
                 d.OnProbation ? UiRenderer.BadgeBgAmber : UiRenderer.BadgeBgBlue, d.OnProbation ? UiRenderer.StatusAmber : UiRenderer.TextMuted);
 
-            UiRenderer.Text("CCW: " + d.WeaponPermit, cardX + 0.010f, y + 0.252f, 0.22f, UiRenderer.TextPrimary, 0, 1);
+            UiRenderer.Text("CCW: " + d.WeaponPermit, cardX + 0.010f, y + 0.264f, 0.21f, UiRenderer.TextPrimary, 0, 1);
             if (d.HasWarrant)
-                UiRenderer.Text("Warrant: " + UiRenderer.Clip(d.WarrantReason, 32), cardX + 0.010f, y + 0.278f, 0.21f, UiRenderer.StatusRed, 0, 1);
-            UiRenderer.Text("History: " + UiRenderer.Clip(d.PriorHistory, 60), cardX + 0.010f, y + 0.308f, 0.20f, UiRenderer.TextMuted, 0, 1, cardX + cardW - 0.010f);
+                UiRenderer.Text("Warrant: " + UiRenderer.Clip(d.WarrantReason, 28), cardX + 0.010f, y + 0.290f, 0.20f, UiRenderer.StatusRed, 0, 1);
+            UiRenderer.Text("History: " + UiRenderer.Clip(d.PriorHistory, 56), cardX + 0.010f, y + 0.318f, 0.19f, UiRenderer.TextMuted, 0, 1, cardX + cardW - 0.010f);
 
-            UiRenderer.Badge("ENTER: CREATE REPORT", cardX + 0.010f, y + 0.388f, cardW - 0.020f, 0.032f, UiRenderer.BgNavActive, UiRenderer.TextPrimary);
+            UiRenderer.Badge("ENTER: CREATE REPORT", cardX + 0.010f, y + 0.408f, cardW - 0.020f, 0.032f, UiRenderer.BgNavActive, UiRenderer.TextPrimary);
         }
 
         private static void DrawVehicleTab(float x, float y, float w, float h)
@@ -499,12 +494,12 @@ namespace BlueLineLSPDFR
             if (list.Count == 0)
             {
                 UiRenderer.Card(x, y + 0.032f, w, 0.08f, UiRenderer.BgCard, UiRenderer.BorderDim);
-                UiRenderer.Text("No vehicles scanned yet. Drive with ALPR ON or go to OVERVIEW -> Run Nearest Plate.", x + 0.012f, y + 0.060f, 0.23f, UiRenderer.TextMuted, 0, 1);
+                UiRenderer.Text("No vehicles scanned yet. Drive with ALPR ON or go to OVERVIEW -> Run Nearest Plate.", x + 0.012f, y + 0.060f, 0.22f, UiRenderer.TextMuted, 0, 1);
                 return;
             }
 
             int sel = Math.Min(_selectedIndex, list.Count - 1);
-            float listW = w * 0.44f;
+            float listW = w * 0.42f;
             float cardX = x + listW + 0.012f;
             float cardW = w - listW - 0.012f;
 
@@ -519,20 +514,19 @@ namespace BlueLineLSPDFR
                 float ry = y + 0.032f + i * 0.050f;
                 bool active = idx == sel;
                 UiRenderer.Card(x, ry, listW, 0.043f, active ? UiRenderer.BgCardHover : UiRenderer.BgCard, active ? UiRenderer.AccentBlue : UiRenderer.BorderDim);
-                UiRenderer.Text(v.Plate, x + 0.008f, ry + 0.005f, 0.23f, UiRenderer.TextPrimary, 4, 1);
-                UiRenderer.Text(UiRenderer.Clip(v.ModelName, 18), x + 0.008f, ry + 0.023f, 0.19f, UiRenderer.TextMuted, 0, 1);
-                if (v.IsStolen) UiRenderer.Badge("STLN", x + listW - 0.040f, ry + 0.010f, 0.034f, 0.021f, UiRenderer.BadgeBgRed, UiRenderer.StatusRed);
+                UiRenderer.Text(v.Plate, x + 0.008f, ry + 0.005f, 0.22f, UiRenderer.TextPrimary, 4, 1);
+                UiRenderer.Text(UiRenderer.Clip(v.ModelName, 16), x + 0.008f, ry + 0.023f, 0.18f, UiRenderer.TextMuted, 0, 1);
+                if (v.IsStolen) UiRenderer.Badge("STLN", x + listW - 0.038f, ry + 0.010f, 0.032f, 0.021f, UiRenderer.BadgeBgRed, UiRenderer.StatusRed);
             }
 
             VehicleRecord d = list[sel];
             UiRenderer.Card(cardX, y + 0.032f, cardW, 0.36f, UiRenderer.BgCard, d.IsStolen ? UiRenderer.StatusRed : UiRenderer.BorderDim);
-            // Stylized license plate badge
             UiRenderer.Card(cardX + 0.012f, y + 0.048f, cardW - 0.024f, 0.052f, new UiColor(235, 240, 248, 255), UiRenderer.AccentBlue);
             UiRenderer.Text(d.Plate, cardX + cardW * 0.5f, y + 0.057f, 0.38f, new UiColor(18, 42, 92, 255), 4, 0);
 
-            UiRenderer.Text("MODEL: " + d.ModelName.ToUpper(), cardX + 0.010f, y + 0.114f, 0.24f, UiRenderer.TextPrimary, 4, 1);
-            UiRenderer.Text("OWNER: " + d.OwnerName, cardX + 0.010f, y + 0.142f, 0.22f, UiRenderer.TextMuted, 0, 1);
-            UiRenderer.Text("ADDR: " + d.OwnerAddress, cardX + 0.010f, y + 0.166f, 0.21f, UiRenderer.TextMuted, 0, 1);
+            UiRenderer.Text("MODEL: " + d.ModelName.ToUpper(), cardX + 0.010f, y + 0.114f, 0.23f, UiRenderer.TextPrimary, 4, 1);
+            UiRenderer.Text("OWNER: " + d.OwnerName, cardX + 0.010f, y + 0.142f, 0.21f, UiRenderer.TextMuted, 0, 1);
+            UiRenderer.Text("ADDR: " + d.OwnerAddress, cardX + 0.010f, y + 0.166f, 0.20f, UiRenderer.TextMuted, 0, 1);
 
             UiRenderer.Badge(d.IsStolen ? "REPORTED STOLEN" : "NOT STOLEN", cardX + 0.010f, y + 0.204f, cardW - 0.020f, 0.028f,
                 d.IsStolen ? UiRenderer.BadgeBgRed : UiRenderer.BadgeBgGreen, d.IsStolen ? UiRenderer.StatusRed : UiRenderer.StatusGreen);
@@ -551,7 +545,7 @@ namespace BlueLineLSPDFR
             if (PoliceData.RecentAlprHits.Count == 0)
             {
                 UiRenderer.Card(x, y + 0.032f, w, 0.08f, UiRenderer.BgCard, UiRenderer.BorderDim);
-                UiRenderer.Text("No ALPR hits yet. Patrol in a Sheriff/Police cruiser to scan traffic.", x + 0.012f, y + 0.060f, 0.23f, UiRenderer.TextMuted, 0, 1);
+                UiRenderer.Text("No ALPR hits yet. Patrol in a Sheriff/Police cruiser to scan traffic.", x + 0.012f, y + 0.060f, 0.22f, UiRenderer.TextMuted, 0, 1);
                 return;
             }
 
@@ -562,11 +556,11 @@ namespace BlueLineLSPDFR
                 float ry = y + 0.032f + i * 0.049f;
                 bool sel = i == _selectedIndex;
                 UiRenderer.Card(x, ry, w, 0.042f, sel ? UiRenderer.BgCardHover : UiRenderer.BgCard, v.IsStolen ? UiRenderer.StatusRed : UiRenderer.StatusAmber);
-                UiRenderer.Text(v.Plate + "  •  " + UiRenderer.Clip(v.ModelName, 14), x + 0.010f, ry + 0.008f, 0.24f, UiRenderer.TextPrimary, 4, 1);
-                UiRenderer.Text("Owner: " + UiRenderer.Clip(v.OwnerName, 18), x + 0.165f, ry + 0.010f, 0.21f, UiRenderer.TextMuted, 0, 1);
+                UiRenderer.Text(v.Plate + "  •  " + UiRenderer.Clip(v.ModelName, 12), x + 0.010f, ry + 0.008f, 0.23f, UiRenderer.TextPrimary, 4, 1);
+                UiRenderer.Text("Owner: " + UiRenderer.Clip(v.OwnerName, 16), x + 0.155f, ry + 0.010f, 0.20f, UiRenderer.TextMuted, 0, 1);
 
                 string tag = v.IsStolen ? "STOLEN" : (v.OwnerLicense != LicenseStatus.Valid ? "SUSP LIC" : "EXP REG");
-                UiRenderer.Badge(tag, x + w - 0.072f, ry + 0.009f, 0.064f, 0.023f,
+                UiRenderer.Badge(tag, x + w - 0.070f, ry + 0.009f, 0.062f, 0.023f,
                     v.IsStolen ? UiRenderer.BadgeBgRed : UiRenderer.BadgeBgAmber,
                     v.IsStolen ? UiRenderer.StatusRed : UiRenderer.StatusAmber);
             }
@@ -575,29 +569,25 @@ namespace BlueLineLSPDFR
         private static void DrawReportTab(float x, float y, float w, float h)
         {
             string subName = PoliceData.LastInspectedPed != null ? PoliceData.LastInspectedPed.FullName : "Unknown Subject";
-            UiRenderer.Text("PENAL CODE REPORT  •  " + subName.ToUpper(), x, y, 0.24f, UiRenderer.TextPrimary, 4, 1);
+            UiRenderer.Text("PENAL CODE REPORT  •  " + subName.ToUpper(), x, y, 0.23f, UiRenderer.TextPrimary, 4, 1);
 
-            // Row 0: Disposition selector
             float r0 = y + 0.028f;
             bool sel0 = _selectedIndex == 0;
             UiRenderer.Card(x, r0, w, 0.038f, sel0 ? UiRenderer.BgCardHover : UiRenderer.BgCard, sel0 ? UiRenderer.AccentBlue : UiRenderer.BorderDim);
-            UiRenderer.Text("DISPOSITION (ENTER TO CYCLE):", x + 0.010f, r0 + 0.009f, 0.21f, UiRenderer.TextMuted, 4, 1);
+            UiRenderer.Text("DISPOSITION (CHECK TO CYCLE):", x + 0.010f, r0 + 0.009f, 0.20f, UiRenderer.TextMuted, 4, 1);
             UiColor outBg = _draftOutcome == ReportOutcome.Arrest ? UiRenderer.BadgeBgRed : (_draftOutcome == ReportOutcome.Citation ? UiRenderer.BadgeBgAmber : UiRenderer.BadgeBgGreen);
             UiColor outFg = _draftOutcome == ReportOutcome.Arrest ? UiRenderer.StatusRed : (_draftOutcome == ReportOutcome.Citation ? UiRenderer.StatusAmber : UiRenderer.StatusGreen);
-            UiRenderer.Badge(_draftOutcome.ToString().ToUpper(), x + w - 0.096f, r0 + 0.006f, 0.088f, 0.026f, outBg, outFg);
+            UiRenderer.Badge(_draftOutcome.ToString().ToUpper(), x + w - 0.094f, r0 + 0.006f, 0.086f, 0.026f, outBg, outFg);
 
-            // Totals calculation
             int fine = 0; int months = 0;
             foreach (ChargeDef cd in _draftCharges) { fine += cd.BaseFine; months += cd.MaxMonths; }
 
-            // Row 1: Submit to Court
             float r1 = r0 + 0.044f;
             bool sel1 = _selectedIndex == 1;
             UiRenderer.Card(x, r1, w, 0.038f, sel1 ? new UiColor(26, 112, 62, 245) : UiRenderer.BadgeBgGreen, sel1 ? UiRenderer.StatusGreen : UiRenderer.BorderDim);
-            UiRenderer.Text(string.Format("SUBMIT TO COURT   |   {0} Charges   •   ${1:N0} Fine   •   {2} Mo Max", _draftCharges.Count, fine, months),
+            UiRenderer.Text(string.Format("SUBMIT TO COURT   |   {0} Chg  •  ${1:N0}  •  {2} Mo", _draftCharges.Count, fine, months),
                 x + w * 0.5f, r1 + 0.009f, 0.22f, UiRenderer.TextPrimary, 4, 0);
 
-            // Rows 2+: California Penal Code list
             int listRows = 8;
             int totalCh = PoliceData.PenalCode.Count;
             int curCh = Math.Max(0, _selectedIndex - 2);
@@ -613,9 +603,9 @@ namespace BlueLineLSPDFR
                 float ry = r1 + 0.048f + i * 0.044f;
 
                 UiRenderer.Card(x, ry, w, 0.038f, sel ? UiRenderer.BgCardHover : UiRenderer.BgCard, added ? UiRenderer.StatusGreen : (sel ? UiRenderer.AccentBlue : UiRenderer.BorderDim));
-                UiRenderer.Text((added ? "[X] " : "[ ] ") + c.Code + " - " + UiRenderer.Clip(c.Title, 28),
-                    x + 0.008f, ry + 0.008f, 0.21f, added ? UiRenderer.StatusGreen : UiRenderer.TextPrimary, 0, 1);
-                UiRenderer.Badge(c.IsFelony ? "FELONY" : "$" + c.BaseFine, x + w - 0.068f, ry + 0.007f, 0.060f, 0.024f,
+                UiRenderer.Text((added ? "[X] " : "[ ] ") + c.Code + " - " + UiRenderer.Clip(c.Title, 26),
+                    x + 0.008f, ry + 0.008f, 0.20f, added ? UiRenderer.StatusGreen : UiRenderer.TextPrimary, 0, 1);
+                UiRenderer.Badge(c.IsFelony ? "FELONY" : "$" + c.BaseFine, x + w - 0.066f, ry + 0.007f, 0.058f, 0.024f,
                     c.IsFelony ? UiRenderer.BadgeBgRed : UiRenderer.BadgeBgBlue,
                     c.IsFelony ? UiRenderer.StatusRed : UiRenderer.AccentBlue);
             }
@@ -623,11 +613,11 @@ namespace BlueLineLSPDFR
 
         private static void DrawDocketTab(float x, float y, float w, float h)
         {
-            UiRenderer.Text("FILED REPORTS & COURT DOCKET (" + PoliceData.Reports.Count + ")", x, y, 0.25f, UiRenderer.TextPrimary, 4, 1);
+            UiRenderer.Text("FILED REPORTS & COURT DOCKET (" + PoliceData.Reports.Count + ")", x, y, 0.24f, UiRenderer.TextPrimary, 4, 1);
             if (PoliceData.Reports.Count == 0)
             {
                 UiRenderer.Card(x, y + 0.032f, w, 0.08f, UiRenderer.BgCard, UiRenderer.BorderDim);
-                UiRenderer.Text("No reports filed yet. Submit a citation/arrest or have Deputy Van write one.", x + 0.012f, y + 0.060f, 0.22f, UiRenderer.TextMuted, 0, 1);
+                UiRenderer.Text("No reports filed yet. Submit a citation/arrest or have Deputy Van write one.", x + 0.012f, y + 0.060f, 0.21f, UiRenderer.TextMuted, 0, 1);
                 return;
             }
 
@@ -643,23 +633,22 @@ namespace BlueLineLSPDFR
                 float ry = y + 0.032f + i * 0.050f;
                 bool active = idx == sel;
                 UiRenderer.Card(x, ry, w, 0.043f, active ? UiRenderer.BgCardHover : UiRenderer.BgCard, active ? UiRenderer.AccentBlue : UiRenderer.BorderDim);
-                UiRenderer.Text(r.CaseNumber + "  •  " + UiRenderer.Clip(r.SubjectName, 18), x + 0.010f, ry + 0.005f, 0.23f, UiRenderer.TextPrimary, 4, 1);
-                UiRenderer.Text("By " + UiRenderer.Clip(r.OfficerName, 18) + "  •  " + r.Charges.Count + " chg", x + 0.010f, ry + 0.023f, 0.19f, UiRenderer.TextMuted, 0, 1);
+                UiRenderer.Text(r.CaseNumber + "  •  " + UiRenderer.Clip(r.SubjectName, 16), x + 0.010f, ry + 0.005f, 0.22f, UiRenderer.TextPrimary, 4, 1);
+                UiRenderer.Text("By " + UiRenderer.Clip(r.OfficerName, 16) + "  •  " + r.Charges.Count + " chg", x + 0.010f, ry + 0.023f, 0.18f, UiRenderer.TextMuted, 0, 1);
 
                 string badgeTxt = r.CourtResolved ? "VERDICT" : (r.Outcome == ReportOutcome.Warning ? "WARNING" : "PENDING");
-                UiRenderer.Badge(badgeTxt, x + w - 0.072f, ry + 0.010f, 0.064f, 0.023f,
+                UiRenderer.Badge(badgeTxt, x + w - 0.070f, ry + 0.010f, 0.062f, 0.023f,
                     r.CourtResolved ? UiRenderer.BadgeBgGreen : (r.Outcome == ReportOutcome.Warning ? UiRenderer.BadgeBgBlue : UiRenderer.BadgeBgAmber),
                     r.CourtResolved ? UiRenderer.StatusGreen : (r.Outcome == ReportOutcome.Warning ? UiRenderer.AccentBlue : UiRenderer.StatusAmber));
             }
 
-            // Narrative & verdict preview card at bottom
             CaseReport cur = PoliceData.Reports[sel];
             float pTop = y + 0.345f;
             UiRenderer.Card(x, pTop, w, 0.130f, UiRenderer.BgCard, UiRenderer.BorderDim);
             string verdictStr = cur.CourtResolved ? cur.CourtVerdict : (cur.Outcome == ReportOutcome.Warning ? "Verbal Warning — Case Closed" : "Awaiting Court Hearing...");
-            UiRenderer.Text("VERDICT: " + UiRenderer.Clip(verdictStr, 48), x + 0.010f, pTop + 0.010f, 0.22f,
+            UiRenderer.Text("VERDICT: " + UiRenderer.Clip(verdictStr, 46), x + 0.010f, pTop + 0.010f, 0.21f,
                 cur.CourtResolved ? UiRenderer.StatusGreen : UiRenderer.StatusAmber, 4, 1);
-            UiRenderer.Text(UiRenderer.Clip(cur.Narrative, 170), x + 0.010f, pTop + 0.038f, 0.20f, UiRenderer.TextMuted, 0, 1, x + w - 0.010f);
+            UiRenderer.Text(UiRenderer.Clip(cur.Narrative, 160), x + 0.010f, pTop + 0.038f, 0.19f, UiRenderer.TextMuted, 0, 1, x + w - 0.010f);
         }
     }
 }
