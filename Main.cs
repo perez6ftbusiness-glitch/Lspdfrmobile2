@@ -1,5 +1,6 @@
 using System;
 using System.Drawing;
+using System.Runtime.InteropServices;
 using GTA;
 using GTA.Math;
 using GTA.Native;
@@ -10,6 +11,12 @@ namespace BlueLineLSPDFR
 {
     public class Main : Script
     {
+        [DllImport("user32.dll")]
+        private static extern short GetAsyncKeyState(int vKey);
+
+        private const int VK_F7 = 0x76;
+        private bool _f7WasDown = false;
+
         private readonly ObjectPool _pool = new ObjectPool();
         private NativeMenu _mainMenu;
         private NativeMenu _dutyMenu;
@@ -96,6 +103,20 @@ namespace BlueLineLSPDFR
 
         private void HandleTouchAndControllerInputs()
         {
+            // F7 toggles the Main BlueLine Menu (supports both holds and fast touch taps)
+            short f7State = GetAsyncKeyState(VK_F7);
+            bool f7Down = (f7State & 0x8000) != 0;
+            bool f7Tapped = (f7State & 0x0001) != 0;
+            if (((f7Down && !_f7WasDown) || (!f7Down && !_f7WasDown && f7Tapped))
+                && Game.GameTime - _lastInputMs >= 280)
+            {
+                _lastInputMs = Game.GameTime;
+                _f7WasDown = f7Down;
+                ToggleMainMenu();
+                return;
+            }
+            _f7WasDown = f7Down;
+
             if (Game.GameTime - _lastInputMs < 280) return;
 
             Ped player = Game.Player.Character;
@@ -194,18 +215,18 @@ namespace BlueLineLSPDFR
                         Vector3.Zero, Vector3.Zero, new Vector3(1.5f, 1.5f, 0.9f), Color.FromArgb(140, 0, 120, 255));
                     if (d < 3.5f && !IsAnyMenuOpen())
                     {
-                        PoliceData.ShowHelpThisFrame("Press ~INPUT_CONTEXT~ (D-Pad Right / E) to open ~b~Duty & Locker Menu~w~.");
+                        PoliceData.ShowHelpThisFrame("Press ~INPUT_CONTEXT~ (D-Pad Right / E) or ~b~F7~w~ for Duty & Locker Menu.");
                     }
                 }
             }
 
             if (DutyAndTrunk.IsNearPatrolTrunk() && !IsAnyMenuOpen())
             {
-                PoliceData.ShowHelpThisFrame("Press ~INPUT_CONTEXT~ (D-Pad Right / E) for ~b~Trunk Arsenal & Tourniquet~w~.");
+                PoliceData.ShowHelpThisFrame("Press ~INPUT_CONTEXT~ (D-Pad Right / E) or ~b~F7~w~ for Trunk Arsenal & Tourniquet.");
             }
             else if (PoliceData.OnDuty && PoliceData.IsOfficerBleeding && !IsAnyMenuOpen())
             {
-                PoliceData.ShowHelpThisFrame("~r~BLEEDING:~w~ Open Duty/Trunk Menu to apply ~g~CAT Tourniquet~w~!");
+                PoliceData.ShowHelpThisFrame("~r~BLEEDING:~w~ Tap ~b~F7~w~ → Duty/Trunk to apply ~g~CAT Tourniquet~w~!");
             }
         }
 
