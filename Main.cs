@@ -57,6 +57,9 @@ namespace BlueLineLSPDFR
             _calloutMenu = Callouts.BuildMenu(_pool);
             _aiChatMenu = AiChat.BuildMenu(_pool);
 
+            AiChat.OpenStopMenuAction = () => _stopMenu.Visible = true;
+            AiChat.OpenSuspectMenuAction = () => _suspectMenu.Visible = true;
+
             VulcanMDT.Initialize(_pool, _backupMenu);
             _pool.Add(_mainMenu);
 
@@ -86,7 +89,7 @@ namespace BlueLineLSPDFR
             LinkSubmenu("Suspect & Evidence", "Cuff, Search, Red Medic Bag & Load Car", _suspectMenu);
             LinkSubmenu("Backup & Units", "Partner, Code 3, SWAT, K9, Air-1, EMS, Tow", _backupMenu);
             LinkSubmenu("Dispatch Callouts", "Accept, trigger or clear 911 callouts", _calloutMenu);
-            LinkSubmenu("AI RP Chat (Gemini)", "Live AI suspects, witnesses & voice reactions", _aiChatMenu);
+            LinkSubmenu("AI RP Chat (Gemini)", "Live AI dialogue card & reactions", _aiChatMenu);
 
             NativeItem mdtItem = new NativeItem("Vulcan MDT Tablet", "Dark-mode records, mugshots, report & docket.");
             mdtItem.Activated += (s, e) =>
@@ -144,6 +147,9 @@ namespace BlueLineLSPDFR
                     TrafficStopAndALPR.LastAlprModel,
                     TrafficStopAndALPR.LastAlprStatus,
                     TrafficStopAndALPR.LastAlprLevel);
+
+                // Always draw LSPatrol-style AI dialogue card cleanly above the bottom edge
+                AiChat.DrawDialogueHud();
             }
 
             if (PoliceData.TrafficDensityOverride >= 0f)
@@ -207,7 +213,6 @@ namespace BlueLineLSPDFR
 
         private void HandleTouchAndControllerInputs()
         {
-            // F7 toggles Main BlueLine Menu (or closes Vulcan MDT tablet)
             short f7State = GetAsyncKeyState(VK_F7);
             bool f7Down = (f7State & 0x8000) != 0;
             bool f7Tapped = (f7State & 0x0001) != 0;
@@ -225,7 +230,6 @@ namespace BlueLineLSPDFR
             bool inCruiser = PoliceData.OnDuty && player.IsInVehicle() && player.CurrentVehicle != null
                 && player.CurrentVehicle.ClassType == VehicleClass.Emergency;
 
-            // F10 cycles cruiser lights/siren: OFF -> LIGHTS ONLY (Silent) -> LIGHTS + SIREN -> OFF
             short f10State = GetAsyncKeyState(VK_F10);
             bool f10Down = (f10State & 0x8000) != 0;
             bool f10Tapped = (f10State & 0x0001) != 0;
@@ -240,7 +244,6 @@ namespace BlueLineLSPDFR
             }
             _f10WasDown = f10Down;
 
-            // B accepts pending 911 callout ANYWHERE + auto-dispatches recommended backup!
             short bState = GetAsyncKeyState(VK_B);
             bool bDown = (bState & 0x8000) != 0;
             bool bTapped = (bState & 0x0001) != 0;
@@ -320,7 +323,7 @@ namespace BlueLineLSPDFR
                 return;
             }
 
-            // ON-FOOT E / Context button
+            // ON-FOOT E / Use button
             if (!IsAnyMenuOpen() && !player.IsInVehicle() && PoliceData.IsControlJustPressed(Control.Context))
             {
                 if (DutyAndTrunk.HoldingFirstAidKit)
@@ -364,17 +367,19 @@ namespace BlueLineLSPDFR
 
                 if (PoliceData.OnDuty)
                 {
-                    if (TrafficStopAndALPR.State == StopState.Stopped && TrafficStopAndALPR.TargetVehicle != null
-                        && TrafficStopAndALPR.TargetVehicle.Exists() && player.Position.DistanceTo(TrafficStopAndALPR.TargetVehicle.Position) < 4.5f)
+                    // One-tap E / Use near stopped driver OR any nearby ped opens AI RP Chat directly!
+                    if ((TrafficStopAndALPR.State == StopState.Stopped || TrafficStopAndALPR.State == StopState.FelonyStop)
+                        && TrafficStopAndALPR.TargetVehicle != null && TrafficStopAndALPR.TargetVehicle.Exists()
+                        && player.Position.DistanceTo(TrafficStopAndALPR.TargetVehicle.Position) < 4.8f)
                     {
                         _lastInputMs = Game.GameTime;
-                        _stopMenu.Visible = true;
+                        _aiChatMenu.Visible = true;
                         return;
                     }
-                    if (SuspectAndEvidence.FindNearestInteractablePed(4.2f) != null)
+                    if (SuspectAndEvidence.FindNearestInteractablePed(4.5f) != null || AiChat.FindTargetPed() != null)
                     {
                         _lastInputMs = Game.GameTime;
-                        _suspectMenu.Visible = true;
+                        _aiChatMenu.Visible = true;
                         return;
                     }
                 }
@@ -389,6 +394,8 @@ namespace BlueLineLSPDFR
             DutyAndTrunk.DrawStationZoneMarkers(menuOpen);
 
             if (menuOpen) return;
+
+            Ped player = Game.Player.Character;
 
             if (DutyAndTrunk.HoldingFirstAidKit)
             {
@@ -406,10 +413,27 @@ namespace BlueLineLSPDFR
             else if (DutyAndTrunk.IsNearPatrolTrunk())
             {
                 PoliceData.ShowHelpThisFrame("Press ~INPUT_CONTEXT~ (~b~E~w~) for Trunk Gear (~g~" + DutyAndTrunk.TrunkFirstAidUses + " medic uses~w~).");
+                return;
             }
             else if (PoliceData.OnDuty && PoliceData.IsOfficerBleeding)
             {
                 PoliceData.ShowHelpThisFrame("~r~BLEEDING:~w~ Tap ~b~F7~w~ -> Duty & HQ to apply ~g~CAT Tourniquet~w~!");
+                return;
+            }
+
+            // On-foot AI RP Chat arrow / Use prompt when near a stopped car or nearby ped
+            if (PoliceData.OnDuty && !player.IsInVehicle())
+            {
+                if ((TrafficStopAndALPR.State == StopState.Stopped || TrafficStopAndALPR.State == StopState.FelonyStop)
+                    && TrafficStopAndALPR.TargetVehicle != null && TrafficStopAndALPR.TargetVehicle.Exists()
+                    && player.Position.DistanceTo(TrafficStopAndALPR.TargetVehicle.Position) < 4.8f)
+                {
+                    PoliceData.ShowHelpThisFrame("Press ~INPUT_CONTEXT~ (~b~E~w~) to ~g~Talk (AI RP Chat)~w~.");
+                }
+                else if (SuspectAndEvidence.FindNearestInteractablePed(4.5f) != null)
+                {
+                    PoliceData.ShowHelpThisFrame("Press ~INPUT_CONTEXT~ (~b~E~w~) to ~g~Talk (AI RP Chat)~w~.");
+                }
             }
         }
 
