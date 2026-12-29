@@ -41,9 +41,9 @@ namespace BlueLineLSPDFR
 
         public static OutfitPreset CurrentOutfit = new OutfitPreset
         {
-            Name = "EUP LSPD Officer (cop_02)",
-            ModelName = "s_m_y_cop_02",
-            Model = PedHash.Cop01SMY,
+            Name = "EUP Sheriff (sheriff_02)",
+            ModelName = "s_m_y_sheriff_02",
+            Model = PedHash.Sheriff01SMY,
             IsFreemode = false,
             HatDraw = -1,
             GlassesDraw = -1
@@ -63,26 +63,22 @@ namespace BlueLineLSPDFR
             "polnscout", "polnscout3", "bcsoalamo", "bcsostanier"
         };
 
-        // Only the 6 kept models inside euppeds_lite.zip
-        public static readonly string[] LspdPedPool = { "s_m_y_cop_02", "s_m_y_copb_01" };
+        // Sheriff-only EUP pack (LSPD, SAHP, SWAT, Air-1 & Partner stay lightweight vanilla/TCO)
+        public static readonly string[] LspdPedPool = { };
         public static readonly string[] BcsoPedPool = { "s_m_y_sheriff_02", "s_m_y_deputy_01" };
-        public static readonly string[] SahpPedPool = { "s_m_y_hwaycop_02" };
+        public static readonly string[] SahpPedPool = { };
         public static readonly string[] SwatPedPool = { };
         public static readonly string[] CoronerPedPool = { };
 
         public static bool UseAddOnsForAi = true;
-        public static bool UseEupPedsForAi = true;
+        public static bool UseEupPedsForAi = true; // Only applies to BCSO/Sheriff since other pools are empty
         private static int _lastRandomIdx = -1;
 
         public static readonly List<OutfitPreset> OutfitPresets = new List<OutfitPreset>
         {
-            // Your 6 kept euppeds_lite models
-            new OutfitPreset { Name = "EUP LSPD Officer (cop_02)", ModelName = "s_m_y_cop_02", Model = PedHash.Cop01SMY, HatDraw = -1, GlassesDraw = -1 },
-            new OutfitPreset { Name = "EUP LSPD Beat Cop (copb_01)", ModelName = "s_m_y_copb_01", Model = PedHash.Cop01SMY, HatDraw = -1, GlassesDraw = -1 },
-            new OutfitPreset { Name = "EUP BCSO Sheriff (sheriff_02)", ModelName = "s_m_y_sheriff_02", Model = PedHash.Sheriff01SMY, HatDraw = -1, GlassesDraw = -1 },
-            new OutfitPreset { Name = "EUP BCSO Deputy (deputy_01)", ModelName = "s_m_y_deputy_01", Model = PedHash.Sheriff01SMY, HatDraw = -1, GlassesDraw = -1 },
-            new OutfitPreset { Name = "EUP SAHP Trooper (hwaycop_02)", ModelName = "s_m_y_hwaycop_02", Model = PedHash.Hwaycop01SMY, HatDraw = -1, GlassesDraw = -1 },
-            new OutfitPreset { Name = "EUP Park Ranger (ranger_02)", ModelName = "s_m_y_ranger_02", Model = PedHash.Sheriff01SMY, HatDraw = -1, GlassesDraw = -1 },
+            // Your 2 kept Sheriff EUP models
+            new OutfitPreset { Name = "EUP Sheriff (sheriff_02)", ModelName = "s_m_y_sheriff_02", Model = PedHash.Sheriff01SMY, HatDraw = -1, GlassesDraw = -1 },
+            new OutfitPreset { Name = "EUP Deputy (deputy_01)", ModelName = "s_m_y_deputy_01", Model = PedHash.Sheriff01SMY, HatDraw = -1, GlassesDraw = -1 },
 
             // Vanilla / TCO backups
             new OutfitPreset { Name = "Vanilla LSPD Male", ModelName = "", Model = PedHash.Cop01SMY, HeadDraw = 1, HatDraw = -1, GlassesDraw = -1 },
@@ -115,14 +111,14 @@ namespace BlueLineLSPDFR
         public static string GetRandomLspdCar() { return UseAddOnsForAi ? LspdPatrolPool[PoliceData.Rng.Next(LspdPatrolPool.Length)] : "police3"; }
         public static string GetRandomBcsoCar() { return UseAddOnsForAi ? BcsoPatrolPool[PoliceData.Rng.Next(BcsoPatrolPool.Length)] : "sheriff2"; }
 
-        public static string GetRandomLspdPed() { return UseEupPedsForAi && LspdPedPool.Length > 0 ? LspdPedPool[PoliceData.Rng.Next(LspdPedPool.Length)] : ""; }
+        public static string GetRandomLspdPed() { return ""; }
         public static string GetRandomBcsoPed() { return UseEupPedsForAi && BcsoPedPool.Length > 0 ? BcsoPedPool[PoliceData.Rng.Next(BcsoPedPool.Length)] : ""; }
-        public static string GetRandomSahpPed() { return UseEupPedsForAi && SahpPedPool.Length > 0 ? SahpPedPool[PoliceData.Rng.Next(SahpPedPool.Length)] : ""; }
+        public static string GetRandomSahpPed() { return ""; }
         public static string GetRandomSwatPed() { return ""; }
         public static string GetRandomCoronerPed() { return ""; }
         public static string GetRandomEmsPed() { return ""; }
         public static string GetFirePed() { return ""; }
-        public static string GetAirPilotPed() { return UseEupPedsForAi ? "s_m_y_cop_02" : ""; }
+        public static string GetAirPilotPed() { return ""; }
 
         public static Model ResolvePedModel(string modelName, PedHash fallbackHash)
         {
@@ -315,12 +311,12 @@ namespace BlueLineLSPDFR
 
         public static NativeMenu BuildMenu(ObjectPool pool)
         {
-            NativeMenu menu = new NativeMenu("Wardrobe & Fleet", "EUP Lite (6) & Patrol Cars");
+            NativeMenu menu = new NativeMenu("Wardrobe & Fleet", "EUP Sheriff & Patrol Cars");
             pool.Add(menu);
 
             string[] outfitNames = new string[OutfitPresets.Count];
             for (int i = 0; i < OutfitPresets.Count; i++) outfitNames[i] = OutfitPresets[i].Name;
-            NativeListItem<string> presetItem = new NativeListItem<string>("Officer Model", "Your 6 kept EUP models + Vanilla/TCO.", outfitNames);
+            NativeListItem<string> presetItem = new NativeListItem<string>("Officer Model", "Sheriff/Deputy EUP + Vanilla/TCO.", outfitNames);
             presetItem.Activated += (s, e) => ApplyPresetToPlayer(OutfitPresets[presetItem.SelectedIndex]);
             menu.Add(presetItem);
 
@@ -334,7 +330,7 @@ namespace BlueLineLSPDFR
             };
             menu.Add(randFit);
 
-            NativeCheckboxItem eupAiToggle = new NativeCheckboxItem("AI Uses EUP Lite Peds", "Backup wears your 6 kept EUP models.", UseEupPedsForAi);
+            NativeCheckboxItem eupAiToggle = new NativeCheckboxItem("AI Sheriff Uses EUP", "Only Sheriff/Deputy backup wears EUP.", UseEupPedsForAi);
             eupAiToggle.CheckboxChanged += (s, e) => UseEupPedsForAi = eupAiToggle.Checked;
             menu.Add(eupAiToggle);
 
