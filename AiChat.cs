@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Media;
 using System.Net;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using GTA;
@@ -14,13 +16,19 @@ namespace BlueLineLSPDFR
 {
     public static class AiChat
     {
+        [DllImport("winmm.dll", CharSet = CharSet.Auto, SetLastError = true)]
+        private static extern bool PlaySound(string pszSound, IntPtr hmod, uint fdwSound);
+
+        private const uint SND_ASYNC = 0x0001;
+        private const uint SND_NODEFAULT = 0x0002;
+        private const uint SND_FILENAME = 0x00020000;
+
         private const ulong HASH_PLAY_AMBIENT_SPEECH = 0x8E04FEDD28D42462;
         private const ulong HASH_DISPLAY_KEYBOARD = 0x00DC833F2568DBF6;
         private const ulong HASH_UPDATE_KEYBOARD = 0x0CF2B696BBF945AE;
         private const ulong HASH_GET_KEYBOARD_RESULT = 0x8362B09B91893647;
         private const ulong HASH_TASK_TURN_PED_TO_FACE_ENTITY = 0x5AD23D40115353AC;
 
-        // Native HUD card drawing (immune to GTA's 99-char subtitle drop & Subtitles OFF setting)
         private const ulong HASH_DRAW_RECT = 0x3A618A217E5154F0;
         private const ulong HASH_SET_TEXT_FONT = 0x66E0276CC5F6B9DA;
         private const ulong HASH_SET_TEXT_SCALE = 0x07C837F9A01C34C9;
@@ -33,6 +41,8 @@ namespace BlueLineLSPDFR
 
         private const string DEFAULT_MODEL = "gemini-3.5-flash-lite";
         private const string FALLBACK_MODEL = "gemini-3.1-flash-lite";
+        private const string TTS_MODEL_PRIMARY = "gemini-3.8-flash-lite-tts";
+        private const string TTS_MODEL_FALLBACK = "gemini-3.8-flash-tts";
 
         private static readonly string[] KeyPaths =
         {
@@ -54,7 +64,11 @@ namespace BlueLineLSPDFR
         private static string _pendingError = null;
         private static bool _pendingIsTest = false;
 
-        // Live LSPatrol-style dialogue card state
+        // Pending radio audio playback on main thread
+        private static string _pendingWavPath = null;
+        private static string _pendingWavLabel = null;
+        private static string _pendingWavError = null;
+
         private static string _cardLineOfficer = "";
         private static string _cardLineSubjectA = "";
         private static string _cardLineSubjectB = "";
@@ -63,6 +77,7 @@ namespace BlueLineLSPDFR
 
         private static readonly Dictionary<int, List<string>> _history = new Dictionary<int, List<string>>();
         private static string _cachedKey = null;
+        private static SoundPlayer _activePlayer = null;
 
         public static Action OpenStopMenuAction = null;
         public static Action OpenSuspectMenuAction = null;
@@ -85,6 +100,19 @@ namespace BlueLineLSPDFR
                 catch { }
             }
             return null;
+        }
+
+        private static string GetCacheDir()
+        {
+            string dir = @"scripts\radio_cache";
+            try
+            {
+                if (File.Exists(@"scripts\gemini_key.txt")) dir = @"scripts\radio_cache";
+                else if (File.Exists(@"mods\scripthook\scripts\gemini_key.txt")) dir = @"mods\scripthook\scripts\radio_cache";
+                if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
+            }
+            catch { }
+            return dir;
         }
 
         private static void ShowDialogueCard(string officerLine, string subjectName, string subjectColor, string subjectText, int durationMs)
@@ -140,7 +168,6 @@ namespace BlueLineLSPDFR
             float centerY = 0.855f;
             float topY = centerY - (h * 0.5f);
 
-            // Dark translucent BlueLine card + blue left accent bar
             Function.Call((Hash)HASH_DRAW_RECT, 0.50f, centerY, 0.56f, h, 10, 15, 26, 225);
             Function.Call((Hash)HASH_DRAW_RECT, 0.222f, centerY, 0.0045f, h, 59, 130, 246, 255);
 
@@ -150,11 +177,85 @@ namespace BlueLineLSPDFR
                 DrawTextLine(_cardLineSubjectB, 0.232f, topY + 0.079f, 0.37f);
         }
 
+        public static void TestRadioVoice()
+        {
+            _cachedKey = null;
+            string key = LoadApiKey();
+            if (string.IsNullOrEmpty(key))
+            {
+                PoliceData.Notify("~r~[Radio Voice]~w~ Missing gemini_key.txt in scripts/");
+                return;
+            }
+            lock (_lock)
+            {
+                if (_requestInFlight) { PoliceData.Notify("~y~[Radio Voice]~w~ Busy, wait a moment..."); return; }
+                _requestInFlight = true;
+            }
+
+            string cacheFile = Path.Combine(GetCacheDir(), "test_1041_dispatch.wav");
+            string spoken = "Copy Sam forty-four, showing you ten forty-one, in service.";
+            ShowDialogueCard("Dispatch, show me SAM-44 10-41.", "Dispatch Radio", "~b~", "Generating voice test...", 9000);
+
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                string err = null;
+                try
+                {
+                    if (!File.Exists(cacheFile))
+                    {
+                        byte[] wav = CallGeminiTtsWithFallback(key, spoken, "Kore", out err);
+                        if (wav != null) File.WriteAllBytes(cacheFile, wav);
+                    }
+                }
+                catch (Exception ex) { err = ex.Message; }
+
+                lock (_lock)
+                {
+                    _pendingWavPath = (err == null && File.Exists(cacheFile)) ? cacheFile : null;
+                    _pendingWavLabel = spoken;
+                    _pendingWavError = err;
+                    _requestInFlight = false;
+                }
+            });
+        }
+
+        private static void TryPlayWavFile(string fullPath)
+        {
+            string status = "";
+            try
+            {
+                string abs = Path.GetFullPath(fullPath);
+                bool ok = PlaySound(abs, IntPtr.Zero, SND_FILENAME | SND_ASYNC | SND_NODEFAULT);
+                if (ok)
+                {
+                    PoliceData.Notify("~g~[Radio Voice]~w~ Played via winmm! Did you hear Dispatch?");
+                    return;
+                }
+                status = "winmm returned false";
+            }
+            catch (Exception ex)
+            {
+                status = "winmm err: " + ex.Message;
+            }
+
+            try
+            {
+                if (_activePlayer != null) _activePlayer.Dispose();
+                _activePlayer = new SoundPlayer(Path.GetFullPath(fullPath));
+                _activePlayer.LoadAsync();
+                _activePlayer.Play();
+                PoliceData.Notify("~g~[Radio Voice]~w~ Played via SoundPlayer! (" + status + ")");
+            }
+            catch (Exception ex)
+            {
+                PoliceData.Notify("~r~[Radio Voice]~w~ Playback blocked: " + status + " | " + ex.Message);
+            }
+        }
+
         public static Ped FindTargetPed()
         {
             Ped me = Game.Player.Character;
 
-            // 1) Active traffic stop driver if nearby
             if (TrafficStopAndALPR.State != StopState.None
                 && TrafficStopAndALPR.TargetDriver != null && TrafficStopAndALPR.TargetDriver.Exists()
                 && !TrafficStopAndALPR.TargetDriver.IsDead
@@ -163,14 +264,12 @@ namespace BlueLineLSPDFR
                 return TrafficStopAndALPR.TargetDriver;
             }
 
-            // 2) Keep talking to the same ped if still right next to them
             if (_lastSpokenPed != null && _lastSpokenPed.Exists() && !_lastSpokenPed.IsDead
                 && _lastSpokenPed.Position.DistanceTo(me.Position) < 8f)
             {
                 return _lastSpokenPed;
             }
 
-            // 3) Active callout suspect or witness if nearby
             Ped best = null;
             float bestDist = 12f;
             foreach (Ped s in Callouts.CallSuspects)
@@ -187,7 +286,6 @@ namespace BlueLineLSPDFR
             }
             if (best != null) return best;
 
-            // 4) Nearest civilian
             bestDist = 6.5f;
             foreach (Ped p in World.GetNearbyPeds(me.Position, 6.5f))
             {
@@ -348,7 +446,6 @@ namespace BlueLineLSPDFR
             PedRecord rec = PoliceData.GetOrCreatePedRecord(target);
             PoliceData.LastInspectedPed = rec;
 
-            // NEVER call TASK_TURN_PED_TO_FACE_ENTITY on a ped inside a vehicle (it forces them to exit!)
             if (target.IsInVehicle())
             {
                 target.BlockPermanentEvents = true;
@@ -411,6 +508,33 @@ namespace BlueLineLSPDFR
                 }
             }
 
+            // Handle pending radio WAV playback test
+            string wavPath = null;
+            string wavLabel = null;
+            string wavErr = null;
+            lock (_lock)
+            {
+                if (_pendingWavPath != null || _pendingWavError != null)
+                {
+                    wavPath = _pendingWavPath;
+                    wavLabel = _pendingWavLabel;
+                    wavErr = _pendingWavError;
+                    _pendingWavPath = null;
+                    _pendingWavLabel = null;
+                    _pendingWavError = null;
+                }
+            }
+            if (wavErr != null)
+            {
+                ShowDialogueCard("Radio Voice Test", "TTS Error", "~r~", wavErr, 9000);
+                PoliceData.Notify("~r~[Radio Voice Error]~w~ " + wavErr);
+            }
+            else if (wavPath != null)
+            {
+                ShowDialogueCard("Dispatch, show me SAM-44 10-41.", "Dispatch Radio", "~g~", wavLabel, 8000);
+                TryPlayWavFile(wavPath);
+            }
+
             string reply = null;
             string question = null;
             string err = null;
@@ -464,12 +588,9 @@ namespace BlueLineLSPDFR
             PedRecord rec = PoliceData.GetOrCreatePedRecord(target);
             string color = mood == "ANGRY" ? "~r~" : (mood == "SCARED" || mood == "NERVOUS" ? "~y~" : "~g~");
 
-            // LSPatrol-style persistent on-screen dialogue card (11 seconds!)
             ShowDialogueCard(question ?? "", rec.FullName, color, clean, 11000);
-
             PlayMoodVoice(target, mood);
 
-            // Auto-show photo ID card if officer asked for ID and subject cooperated!
             if (!string.IsNullOrEmpty(question) && IsAskingForId(question) && action != "FLEE" && action != "FIGHT" && mood != "ANGRY")
             {
                 VehicleRecord vrec = (target.IsInVehicle() && target.CurrentVehicle != null && target.CurrentVehicle.Exists())
@@ -539,6 +660,169 @@ namespace BlueLineLSPDFR
                 Function.Call(Hash.TASK_COMBAT_PED, target.Handle, Game.Player.Character.Handle, 0, 16);
                 PoliceData.Notify("~r~[AI]~w~ " + rec.FullName + " became hostile!");
             }
+        }
+
+        private static byte[] CallGeminiTtsWithFallback(string key, string spokenText, string voiceName, out string error)
+        {
+            byte[] res = CallGeminiTts(key, TTS_MODEL_PRIMARY, spokenText, voiceName, out error);
+            if (res != null) return res;
+            string err2;
+            byte[] res2 = CallGeminiTts(key, TTS_MODEL_FALLBACK, spokenText, voiceName, out err2);
+            if (res2 != null) { error = null; return res2; }
+            error = err2 ?? error;
+            return null;
+        }
+
+        private static byte[] CallGeminiTts(string key, string model, string spokenText, string voiceName, out string error)
+        {
+            error = null;
+            try
+            {
+                ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072 | SecurityProtocolType.Tls12;
+                string url = "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent";
+                HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
+                req.Method = "POST";
+                req.ContentType = "application/json";
+                req.Headers.Add("x-goog-api-key", key);
+                req.Timeout = 15000;
+                req.ReadWriteTimeout = 15000;
+
+                string body = "{"
+                    + "\"contents\":[{\"parts\":[{\"text\":\"" + JsonEscape(spokenText) + "\"}]}],"
+                    + "\"generationConfig\":{"
+                    + "\"responseModalities\":[\"AUDIO\"],"
+                    + "\"speechConfig\":{\"voiceConfig\":{\"prebuiltVoiceConfig\":{\"voiceName\":\"" + voiceName + "\"}}}"
+                    + "}}";
+
+                byte[] bytes = Encoding.UTF8.GetBytes(body);
+                req.ContentLength = bytes.Length;
+                using (Stream rs = req.GetRequestStream())
+                    rs.Write(bytes, 0, bytes.Length);
+
+                using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
+                using (StreamReader sr = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
+                {
+                    string json = sr.ReadToEnd();
+                    string b64 = ExtractInlineAudioBase64(json);
+                    if (string.IsNullOrEmpty(b64))
+                    {
+                        error = "No audio returned by TTS model.";
+                        return null;
+                    }
+                    byte[] rawPcm = Convert.FromBase64String(b64);
+                    // Already WAV?
+                    if (rawPcm.Length >= 4 && rawPcm[0] == 'R' && rawPcm[1] == 'I' && rawPcm[2] == 'F' && rawPcm[3] == 'F')
+                        return rawPcm;
+
+                    byte[] filtered = ApplyPoliceRadioFilter(rawPcm, 24000);
+                    return BuildWavFromPcm(filtered, 24000);
+                }
+            }
+            catch (WebException wex)
+            {
+                string detail = wex.Message;
+                try
+                {
+                    if (wex.Response != null)
+                        using (StreamReader sr = new StreamReader(wex.Response.GetResponseStream()))
+                        {
+                            string errBody = sr.ReadToEnd();
+                            if (errBody.Length > 100) errBody = errBody.Substring(0, 100);
+                            detail = ((int)((HttpWebResponse)wex.Response).StatusCode) + ": " + errBody;
+                        }
+                }
+                catch { }
+                error = detail;
+                return null;
+            }
+            catch (Exception ex)
+            {
+                error = ex.Message;
+                return null;
+            }
+        }
+
+        private static byte[] ApplyPoliceRadioFilter(byte[] pcm, int sampleRate)
+        {
+            // Light 300Hz-3200Hz bandpass + slight Motorola grit + tiny squelch chirp at start
+            int samples = pcm.Length / 2;
+            byte[] outBytes = new byte[pcm.Length];
+            double hpPrevIn = 0, hpPrevOut = 0;
+            double lpPrev = 0;
+            double hpAlpha = 0.92;  // cuts muddy lows below ~300Hz
+            double lpAlpha = 0.55;  // rolls off highs above ~3200Hz
+
+            for (int i = 0; i < samples; i++)
+            {
+                short s = BitConverter.ToInt16(pcm, i * 2);
+                double x = s / 32768.0;
+
+                // High-pass
+                double hp = hpAlpha * (hpPrevOut + x - hpPrevIn);
+                hpPrevIn = x;
+                hpPrevOut = hp;
+
+                // Low-pass
+                lpPrev += lpAlpha * (hp - lpPrev);
+
+                // Mild radio compression / clarity boost
+                double y = lpPrev * 1.45;
+                if (y > 0.95) y = 0.95;
+                else if (y < -0.95) y = -0.95;
+
+                // Tiny 40ms radio key-up click tone at start
+                if (i < (sampleRate * 4) / 100)
+                {
+                    y += Math.Sin(2.0 * Math.PI * 1200.0 * i / sampleRate) * 0.12;
+                    if (y > 0.98) y = 0.98;
+                    if (y < -0.98) y = -0.98;
+                }
+
+                short os = (short)(y * 32767.0);
+                outBytes[i * 2] = (byte)(os & 0xFF);
+                outBytes[i * 2 + 1] = (byte)((os >> 8) & 0xFF);
+            }
+            return outBytes;
+        }
+
+        private static byte[] BuildWavFromPcm(byte[] pcm, int sampleRate)
+        {
+            int byteRate = sampleRate * 2;
+            byte[] wav = new byte[44 + pcm.Length];
+            using (MemoryStream ms = new MemoryStream(wav))
+            using (BinaryWriter bw = new BinaryWriter(ms))
+            {
+                bw.Write(Encoding.ASCII.GetBytes("RIFF"));
+                bw.Write(36 + pcm.Length);
+                bw.Write(Encoding.ASCII.GetBytes("WAVE"));
+                bw.Write(Encoding.ASCII.GetBytes("fmt "));
+                bw.Write(16);
+                bw.Write((short)1); // PCM
+                bw.Write((short)1); // Mono
+                bw.Write(sampleRate);
+                bw.Write(byteRate);
+                bw.Write((short)2); // Block align
+                bw.Write((short)16); // Bits per sample
+                bw.Write(Encoding.ASCII.GetBytes("data"));
+                bw.Write(pcm.Length);
+                bw.Write(pcm);
+            }
+            return wav;
+        }
+
+        private static string ExtractInlineAudioBase64(string json)
+        {
+            int inlineIdx = json.IndexOf("\"inlineData\"");
+            if (inlineIdx < 0) return null;
+            int dataIdx = json.IndexOf("\"data\"", inlineIdx);
+            if (dataIdx < 0) return null;
+            int colon = json.IndexOf(':', dataIdx + 6);
+            if (colon < 0) return null;
+            int qStart = json.IndexOf('\"', colon + 1);
+            if (qStart < 0) return null;
+            int qEnd = json.IndexOf('\"', qStart + 1);
+            if (qEnd < 0) return null;
+            return json.Substring(qStart + 1, qEnd - qStart - 1).Replace("\\n", "").Replace("\r", "").Replace("\n", "").Trim();
         }
 
         private static string CallGeminiWithFallback(string key, string sysPrompt, string userText, out string error)
@@ -695,8 +979,12 @@ namespace BlueLineLSPDFR
 
         public static NativeMenu BuildMenu(ObjectPool pool)
         {
-            NativeMenu menu = new NativeMenu("AI RP Chat", "Live Gemini Dialogue");
+            NativeMenu menu = new NativeMenu("AI RP Chat", "Live Gemini Dialogue & Radio");
             pool.Add(menu);
+
+            NativeItem testVoice = new NativeItem("~b~Test Radio Voice (10-41)", "Tests real AI Dispatch speaker audio.");
+            testVoice.Activated += (s, e) => { menu.Visible = false; TestRadioVoice(); };
+            menu.Add(testVoice);
 
             NativeItem typeBtn = new NativeItem("~g~Custom Question (Mic/Keys)", "Tap iPad keyboard mic icon to talk.");
             typeBtn.Activated += (s, e) => { menu.Visible = false; StartCustomKeyboardQuestion(); };
