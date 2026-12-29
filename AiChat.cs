@@ -58,6 +58,7 @@ namespace BlueLineLSPDFR
         private class RadioJob
         {
             public string CacheKey;
+            public string FallbackCacheKey;
             public string SpokenText;
             public string VoiceName;
             public bool UseCache;
@@ -65,6 +66,7 @@ namespace BlueLineLSPDFR
             public string HudColor;
             public string HudText;
             public string HudOfficer;
+            public bool ShowHud = true;
         }
 
         private const ulong HASH_PLAY_AMBIENT_SPEECH = 0x8E04FEDD28D42462;
@@ -101,6 +103,7 @@ namespace BlueLineLSPDFR
 
         private static readonly object _lock = new object();
         private static bool _requestInFlight = false;
+        private static bool _preCaching = false;
         private static bool _keyboardOpen = false;
         private static Ped _activeKeyboardPed = null;
         private static Ped _lastSpokenPed = null;
@@ -111,13 +114,12 @@ namespace BlueLineLSPDFR
         private static string _pendingError = null;
         private static bool _pendingIsTest = false;
 
-        // Pending HUD update triggered from radio worker thread
         private static string _pendingHudOff = null;
         private static string _pendingHudSpk = null;
         private static string _pendingHudClr = null;
         private static string _pendingHudTxt = null;
+        private static string _pendingNotify = null;
 
-        // Dedicated background radio audio queue
         private static readonly Queue<RadioJob> _radioQueue = new Queue<RadioJob>();
         private static readonly AutoResetEvent _radioWake = new AutoResetEvent(false);
         private static bool _radioWorkerStarted = false;
@@ -197,7 +199,8 @@ namespace BlueLineLSPDFR
                     string key = LoadApiKey();
                     if (string.IsNullOrEmpty(key)) continue;
 
-                    string filePath = Path.Combine(GetCacheDir(), job.CacheKey + ".wav");
+                    string cacheDir = GetCacheDir();
+                    string filePath = Path.Combine(cacheDir, job.CacheKey + ".wav");
                     byte[] wav = null;
 
                     if (job.UseCache && File.Exists(filePath))
@@ -212,19 +215,28 @@ namespace BlueLineLSPDFR
                         {
                             try { File.WriteAllBytes(filePath, wav); } catch { }
                         }
+                        else if (!string.IsNullOrEmpty(job.FallbackCacheKey))
+                        {
+                            string fbPath = Path.Combine(cacheDir, job.FallbackCacheKey + ".wav");
+                            if (File.Exists(fbPath))
+                                wav = File.ReadAllBytes(fbPath);
+                        }
                     }
 
                     if (wav != null)
                     {
-                        lock (_lock)
+                        if (job.ShowHud)
                         {
-                            _pendingHudOff = job.HudOfficer;
-                            _pendingHudSpk = job.HudSpeaker;
-                            _pendingHudClr = job.HudColor;
-                            _pendingHudTxt = job.HudText;
+                            lock (_lock)
+                            {
+                                _pendingHudOff = job.HudOfficer;
+                                _pendingHudSpk = job.HudSpeaker;
+                                _pendingHudClr = job.HudColor;
+                                _pendingHudTxt = job.HudText;
+                            }
                         }
                         PlayWavSyncWaveOut(wav);
-                        Thread.Sleep(180);
+                        Thread.Sleep(150);
                     }
                 }
                 catch { }
@@ -280,8 +292,8 @@ namespace BlueLineLSPDFR
                 {
                     if (waveOutWrite(hWo, pHdr, Marshal.SizeOf(typeof(WAVEHDR))) == 0)
                     {
-                        int durationMs = (int)Math.Min(15000, Math.Max(600, (pcmLen * 1000L) / byteRate));
-                        Thread.Sleep(durationMs + 150);
+                        int durationMs = (int)Math.Min(15000, Math.Max(550, (pcmLen * 1000L) / byteRate));
+                        Thread.Sleep(durationMs + 120);
                     }
                     waveOutUnprepareHeader(hWo, pHdr, Marshal.SizeOf(typeof(WAVEHDR)));
                 }
@@ -303,7 +315,6 @@ namespace BlueLineLSPDFR
             EnsureRadioWorker();
             lock (_lock)
             {
-                // Cap queue so rapid button taps don't stack up
                 if (_radioQueue.Count > 4) return;
                 _radioQueue.Enqueue(new RadioJob
                 {
@@ -319,6 +330,7 @@ namespace BlueLineLSPDFR
                 _radioQueue.Enqueue(new RadioJob
                 {
                     CacheKey = cacheKeyPrefix + "_disp",
+                    FallbackCacheKey = "fallback_ack",
                     SpokenText = dispatchSpoken,
                     VoiceName = "Kore",
                     UseCache = useCache,
@@ -331,7 +343,8 @@ namespace BlueLineLSPDFR
             _radioWake.Set();
         }
 
-        public static void PlayDispatchOnly(string cacheKey, string dispatchSpoken, string titleHud, string dispatchHud, bool useCache = true)
+        public static void PlayDispatchOnly(string cacheKey, string dispatchSpoken, string titleHud, string dispatchHud,
+            bool useCache = true, string fallbackKey = "fallback_callout")
         {
             if (!RadioVoiceEnabled || SuppressRadio) return;
             if (string.IsNullOrEmpty(LoadApiKey())) return;
@@ -343,6 +356,7 @@ namespace BlueLineLSPDFR
                 _radioQueue.Enqueue(new RadioJob
                 {
                     CacheKey = cacheKey,
+                    FallbackCacheKey = fallbackKey,
                     SpokenText = dispatchSpoken,
                     VoiceName = "Kore",
                     UseCache = useCache,
@@ -355,6 +369,57 @@ namespace BlueLineLSPDFR
             _radioWake.Set();
         }
 
+        public static void PreCacheRadioVoices()
+        {
+            string key = LoadApiKey();
+            if (string.IsNullOrEmpty(key)) { PoliceData.Notify("~r~[Radio]~w~ Missing gemini_key.txt"); return; }
+            if (_preCaching) { PoliceData.Notify("~y~[Radio]~w~ Already caching voices..."); return; }
+            _preCaching = true;
+            PoliceData.Notify("~b~[Radio]~w~ Caching core radio voices in background (no lag)...");
+
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                string[,] clips =
+                {
+                    { "fallback_ack", "Kore", "Copy Sam forty-four, ten-four." },
+                    { "fallback_callout", "Kore", "Attention Sam forty-four, check your dispatch terminal for a new nine-one-one call." },
+                    { "duty_1041_off", "Charon", "Dispatch, show me Sam forty-four, ten forty-one, available for calls." },
+                    { "duty_1041_disp", "Kore", "Copy Sam forty-four, showing you ten forty-one, available." },
+                    { "duty_1006_off", "Charon", "Dispatch, show me Sam forty-four, ten-six, busy." },
+                    { "duty_1006_disp", "Kore", "Copy Sam forty-four, showing you busy." },
+                    { "duty_1007_off", "Charon", "Dispatch, show me Sam forty-four, ten-seven, unavailable." },
+                    { "duty_1007_disp", "Kore", "Copy Sam forty-four, showing you unavailable." },
+                    { "duty_1042_off", "Charon", "Dispatch, show me Sam forty-four, ten forty-two, end of patrol." },
+                    { "duty_1042_disp", "Kore", "Copy Sam forty-four, showing you ten forty-two. Stay safe." },
+                    { "bk_lspd_2_off", "Charon", "Dispatch, Sam forty-four, send a Code Two unit to back me up." },
+                    { "bk_lspd_2_disp", "Kore", "Copy Sam forty-four, LSPD unit responding Code Two." },
+                    { "bk_lspd_3_off", "Charon", "Dispatch, Sam forty-four, requesting Code Three backup to my location!" },
+                    { "bk_lspd_3_disp", "Kore", "Copy Sam forty-four, LSPD unit en route Code Three." },
+                    { "pursuit_99_off", "Charon", "Dispatch, Sam forty-four, suspect is fleeing, I'm in pursuit!" },
+                    { "pursuit_99_disp", "Kore", "Copy Sam forty-four, all units be advised, pursuit in progress!" },
+                    { "callout_code4_off", "Charon", "Dispatch, Sam forty-four, scene is Code Four, back available." },
+                    { "callout_code4_disp", "Kore", "Copy Sam forty-four, showing you Code Four." }
+                };
+
+                string dir = GetCacheDir();
+                int built = 0;
+                for (int i = 0; i < clips.GetLength(0); i++)
+                {
+                    string path = Path.Combine(dir, clips[i, 0] + ".wav");
+                    if (File.Exists(path)) continue;
+                    string err;
+                    byte[] wav = CallGeminiTtsWithFallback(key, clips[i, 2], clips[i, 1], out err);
+                    if (wav != null)
+                    {
+                        try { File.WriteAllBytes(path, wav); built++; } catch { }
+                    }
+                    Thread.Sleep(1600);
+                }
+                _preCaching = false;
+                lock (_lock) { _pendingNotify = "~g~[Radio]~w~ Cached " + built + " instant voice clips!"; }
+            });
+        }
+
         public static void TestRadioVoice()
         {
             _cachedKey = null;
@@ -364,15 +429,15 @@ namespace BlueLineLSPDFR
                 return;
             }
             PlayRadioExchange(
-                "test_1041_v2",
-                "Dispatch, show me Sam forty-four, ten forty-one, in service.",
-                "Copy Sam forty-four, showing you ten forty-one, in service.",
+                "duty_1041",
+                "Dispatch, show me Sam forty-four, ten forty-one, available for calls.",
+                "Copy Sam forty-four, showing you ten forty-one, available.",
                 "Dispatch, show me SAM-44 10-41.",
-                "Copy SAM-44, showing you 10-41, in service.",
+                "Copy SAM-44, showing you 10-41, available.",
                 true);
         }
 
-        private static void ShowDialogueCard(string officerLine, string subjectName, string subjectColor, string subjectText, int durationMs)
+        public static void ShowDialogueCard(string officerLine, string subjectName, string subjectColor, string subjectText, int durationMs)
         {
             _cardLineOfficer = ClampLine("~b~Officer:~w~ " + (officerLine ?? ""), 92);
             _cardSubjectLabel = subjectColor + subjectName + ":~w~ ";
@@ -535,9 +600,10 @@ namespace BlueLineLSPDFR
             }
 
             if (isWitness)
-                sb.Append("Role: You are a helpful WITNESS/CALLER speaking to the officer. ");
+                sb.Append("Role: You are the 911 CALLER/WITNESS helping the police officer! Context: ").Append(Callouts.CurrentWitnessContext).Append(". ");
             else if (Callouts.ActiveType != CalloutType.None)
-                sb.Append("Current 911 Callout: ").Append(Callouts.CallTitle).Append(" - ").Append(Callouts.CallDetails).Append(". ");
+                sb.Append("Current 911 Callout: ").Append(Callouts.CallTitle).Append(" - ").Append(Callouts.CallDetails)
+                  .Append(". Scene Context: ").Append(Callouts.CurrentSuspectContext).Append(". ");
             else if (TrafficStopAndALPR.State != StopState.None && TrafficStopAndALPR.TargetDriver == target)
                 sb.Append("Current Traffic Stop Reason: ").Append(TrafficStopAndALPR.StopReason).Append(". ");
 
@@ -690,7 +756,7 @@ namespace BlueLineLSPDFR
                 }
             }
 
-            string rOff = null, rSpk = null, rClr = null, rTxt = null;
+            string rOff = null, rSpk = null, rClr = null, rTxt = null, nMsg = null;
             lock (_lock)
             {
                 if (_pendingHudTxt != null)
@@ -704,9 +770,14 @@ namespace BlueLineLSPDFR
                     _pendingHudClr = null;
                     _pendingHudTxt = null;
                 }
+                if (_pendingNotify != null)
+                {
+                    nMsg = _pendingNotify;
+                    _pendingNotify = null;
+                }
             }
-            if (rTxt != null)
-                ShowDialogueCard(rOff ?? "", rSpk ?? "Dispatch", rClr ?? "~b~", rTxt, 7500);
+            if (nMsg != null) PoliceData.Notify(nMsg);
+            if (rTxt != null) ShowDialogueCard(rOff ?? "", rSpk ?? "Dispatch", rClr ?? "~b~", rTxt, 7500);
 
             string reply = null;
             string question = null;
@@ -820,6 +891,8 @@ namespace BlueLineLSPDFR
                 }
                 else
                 {
+                    TrafficStopAndALPR.TargetDriver = target;
+                    TrafficStopAndALPR.State = StopState.Pursuit;
                     target.Task.FleeFrom(Game.Player.Character);
                     PartnerAndBackup.RedirectBackupToPursuit(target);
                 }
@@ -939,7 +1012,6 @@ namespace BlueLineLSPDFR
                 if (y > 0.95) y = 0.95;
                 else if (y < -0.95) y = -0.95;
 
-                // Motorola key-up + mic-release chirp
                 if (i < (sampleRate * 4) / 100)
                     y += Math.Sin(2.0 * Math.PI * 1250.0 * i / sampleRate) * 0.12;
                 else if (i >= tailStart)
@@ -1156,9 +1228,9 @@ namespace BlueLineLSPDFR
             radioToggle.CheckboxChanged += (s, e) => RadioVoiceEnabled = radioToggle.Checked;
             menu.Add(radioToggle);
 
-            NativeItem testVoice = new NativeItem("~b~Test Radio Voice (10-41)", "Plays 2-way Officer + Dispatch radio.");
-            testVoice.Activated += (s, e) => { menu.Visible = false; TestRadioVoice(); };
-            menu.Add(testVoice);
+            NativeItem preCacheBtn = new NativeItem("~b~Pre-Cache Radio Voices", "Caches duty/backup audio so zero delay.");
+            preCacheBtn.Activated += (s, e) => PreCacheRadioVoices();
+            menu.Add(preCacheBtn);
 
             NativeItem typeBtn = new NativeItem("~g~Custom Question (Mic/Keys)", "Tap iPad keyboard mic icon to talk.");
             typeBtn.Activated += (s, e) => { menu.Visible = false; StartCustomKeyboardQuestion(); };
@@ -1196,6 +1268,10 @@ namespace BlueLineLSPDFR
             NativeItem stopShortcut = new NativeItem("~b~→ Traffic Stop Actions", "DUI test, Felony Stop, Search, Clear.");
             stopShortcut.Activated += (s, e) => { menu.Visible = false; if (OpenStopMenuAction != null) OpenStopMenuAction(); };
             menu.Add(stopShortcut);
+
+            NativeItem testVoice = new NativeItem("Test Radio Voice (10-41)", "Plays 2-way Officer + Dispatch radio.");
+            testVoice.Activated += (s, e) => { menu.Visible = false; TestRadioVoice(); };
+            menu.Add(testVoice);
 
             NativeItem testBtn = new NativeItem("Test AI Connection", "Verifies BlackPort HTTPS & API key.");
             testBtn.Activated += (s, e) => TestConnection();
