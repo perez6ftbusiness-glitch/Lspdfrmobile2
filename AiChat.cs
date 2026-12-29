@@ -35,7 +35,10 @@ namespace BlueLineLSPDFR
         private static bool _requestInFlight = false;
         private static bool _keyboardOpen = false;
         private static Ped _activeKeyboardPed = null;
+        private static Ped _lastSpokenPed = null;
+
         private static Ped _pendingReplyPed = null;
+        private static string _pendingQuestion = null;
         private static string _pendingReplyText = null;
         private static string _pendingError = null;
         private static bool _pendingIsTest = false;
@@ -71,12 +74,19 @@ namespace BlueLineLSPDFR
             if (TrafficStopAndALPR.State != StopState.None
                 && TrafficStopAndALPR.TargetDriver != null && TrafficStopAndALPR.TargetDriver.Exists()
                 && !TrafficStopAndALPR.TargetDriver.IsDead
-                && TrafficStopAndALPR.TargetDriver.Position.DistanceTo(me.Position) < 16f)
+                && TrafficStopAndALPR.TargetDriver.Position.DistanceTo(me.Position) < 14f)
             {
                 return TrafficStopAndALPR.TargetDriver;
             }
 
-            // 2) Active callout suspect or witness if nearby
+            // 2) Keep talking to the same ped if still right next to them
+            if (_lastSpokenPed != null && _lastSpokenPed.Exists() && !_lastSpokenPed.IsDead
+                && _lastSpokenPed.Position.DistanceTo(me.Position) < 10f)
+            {
+                return _lastSpokenPed;
+            }
+
+            // 3) Active callout suspect or witness if nearby
             Ped best = null;
             float bestDist = 14f;
             foreach (Ped s in Callouts.CallSuspects)
@@ -93,7 +103,7 @@ namespace BlueLineLSPDFR
             }
             if (best != null) return best;
 
-            // 3) Any nearby civilian
+            // 4) Nearest civilian
             foreach (Ped p in World.GetNearbyPeds(me.Position, 10f))
             {
                 if (p == null || !p.Exists() || p == me || p.IsDead) continue;
@@ -104,25 +114,52 @@ namespace BlueLineLSPDFR
             return best;
         }
 
-        private static string BuildSystemPrompt(Ped target, PedRecord rec)
+        private static bool IsSimpleGreetingOrIdCheck(string line)
+        {
+            string l = line.ToLowerInvariant();
+            if (l.Contains("step out") || l.Contains("get out") || l.Contains("arrest") || l.Contains("warrant")
+                || l.Contains("hands up") || l.Contains("search") || l.Contains("illegal") || l.Contains("weapon")
+                || l.Contains("gun") || l.Contains("knife") || l.Contains("stole") || l.Contains("drugs"))
+                return false;
+            return l.Contains("hello") || l.Contains("hi ") || l.Contains("hey") || l.Contains("second to talk")
+                || l.Contains("license") || l.Contains("your id") || l.Contains("registration")
+                || l.Contains("where are you coming") || l.Contains("where are you headed") || l.Contains("how are you");
+        }
+
+        private static bool IsAskingForId(string line)
+        {
+            string l = line.ToLowerInvariant();
+            return l.Contains("license") || l.Contains(" id") || l.EndsWith("id") || l.Contains("id?") || l.Contains("registration");
+        }
+
+        private static bool IsAskingToStepOut(string line)
+        {
+            string l = line.ToLowerInvariant();
+            return l.Contains("step out") || l.Contains("get out of the");
+        }
+
+        private static string BuildSystemPrompt(Ped target, PedRecord rec, string currentLine)
         {
             bool isWitness = Callouts.CallWitnesses.Contains(target);
+            bool inCar = target.IsInVehicle();
             StringBuilder sb = new StringBuilder();
-            sb.Append("You are roleplaying as a realistic civilian/suspect in GTA V police RP (Los Santos / Blaine County). ");
-            sb.Append("Stay strictly in character. Reply in 1-2 short natural spoken sentences (max 35 words). No markdown, no quotes around the whole reply. ");
-            sb.Append("Character details: Name=").Append(rec.FullName)
+            sb.Append("You are roleplaying as a real person talking to a police officer in Los Santos / Blaine County (GTA V). ");
+            sb.Append("Directly answer the officer's LATEST question first — never ignore what they asked. ");
+            sb.Append("Reply in 1 or 2 short natural spoken sentences (max 30 words). Plain text only, no quotes, no markdown. ");
+            sb.Append("Your character: Name=").Append(rec.FullName)
               .Append(", Gender=").Append(rec.Gender)
               .Append(", DOB=").Append(rec.DOB)
               .Append(", License=").Append(rec.License)
               .Append(", Warrant=").Append(rec.HasWarrant ? ("YES (" + rec.WarrantReason + ")") : "No")
-              .Append(", Armed=").Append(rec.IsArmed ? "Yes (hidden)" : "No")
+              .Append(", Armed=").Append(rec.IsArmed ? "Yes (concealed)" : "No")
               .Append(", BAC=").Append(rec.BacLevel.ToString("0.00")).Append("%")
               .Append(", OralSwab=").Append(rec.OralSwabResult)
+              .Append(", InVehicle=").Append(inCar ? "Yes (stay seated unless asked to step out)" : "No (standing)")
               .Append(", PriorHistory=").Append(rec.PriorHistory).Append(". ");
 
             if (rec.FoundItems.Count > 0)
             {
-                sb.Append("Possessions: ");
+                sb.Append("Items you have: ");
                 for (int i = 0; i < rec.FoundItems.Count; i++)
                 {
                     if (i > 0) sb.Append("; ");
@@ -133,17 +170,21 @@ namespace BlueLineLSPDFR
             }
 
             if (isWitness)
-                sb.Append("Role: You are the worried CALLER/WITNESS helping the police officer. ");
+                sb.Append("Role: You are a helpful WITNESS/CALLER speaking to the officer. ");
             else if (Callouts.ActiveType != CalloutType.None)
-                sb.Append("Active 911 Callout: ").Append(Callouts.CallTitle).Append(" - ").Append(Callouts.CallDetails).Append(". ");
+                sb.Append("Current 911 Callout: ").Append(Callouts.CallTitle).Append(" - ").Append(Callouts.CallDetails).Append(". ");
             else if (TrafficStopAndALPR.State != StopState.None && TrafficStopAndALPR.TargetDriver == target)
-                sb.Append("Active Traffic Stop: Reason=").Append(TrafficStopAndALPR.StopReason).Append(". ");
+                sb.Append("Current Traffic Stop Reason: ").Append(TrafficStopAndALPR.StopReason).Append(". ");
 
-            sb.Append("People can lie, get nervous, be polite, apologize, act defensive, or sound drunk if BAC >= 0.08. ");
-            sb.Append("At the VERY END of your reply, append exactly one mood tag and one action tag like: ");
-            sb.Append("[MOOD:CALM] or [MOOD:NERVOUS] or [MOOD:ANGRY] or [MOOD:SCARED] ");
-            sb.Append("and [ACTION:NONE] or [ACTION:SURRENDER] or [ACTION:FLEE] or [ACTION:FIGHT]. ");
-            sb.Append("Use FLEE/FIGHT only if pushed hard, caught red-handed, or heavily hostile.");
+            if (IsAskingForId(currentLine))
+                sb.Append("The officer just asked for your ID/license. Respond directly about giving it (or refusing if sovereign/hostile). ");
+            else if (IsSimpleGreetingOrIdCheck(currentLine))
+                sb.Append("This is a normal greeting or routine question. Answer politely or nervously and use [ACTION:NONE]. ");
+
+            sb.Append("If BAC >= 0.08 sound slightly buzzed/slurred. You may lie about illegal items unless caught. ");
+            sb.Append("At the very end append EXACTLY two tags: ");
+            sb.Append("[MOOD:CALM|NERVOUS|ANGRY|SCARED] and [ACTION:NONE|SURRENDER|FLEE|FIGHT|STEPOUT]. ");
+            sb.Append("Default to [ACTION:NONE]. Only use STEPOUT if officer asked you to step out. Only use FLEE or FIGHT if seriously threatened or caught.");
             return sb.ToString();
         }
 
@@ -187,6 +228,7 @@ namespace BlueLineLSPDFR
                 lock (_lock)
                 {
                     _pendingReplyPed = null;
+                    _pendingQuestion = null;
                     _pendingReplyText = reply;
                     _pendingError = err;
                     _requestInFlight = false;
@@ -198,13 +240,13 @@ namespace BlueLineLSPDFR
         {
             if (target == null || !target.Exists() || target.IsDead)
             {
-                PoliceData.Notify("~y~[AI Chat]~w~ No valid subject nearby.");
+                PoliceData.Notify("~y~[AI Chat]~w~ Move closer to a suspect, witness, or driver.");
                 return;
             }
             string key = LoadApiKey();
             if (string.IsNullOrEmpty(key))
             {
-                PoliceData.Notify("~r~[AI Chat]~w~ Save your key in scripts/BlueLineLSPDFR/gemini_key.txt");
+                PoliceData.Notify("~r~[AI Chat]~w~ Save your key in scripts/gemini_key.txt");
                 return;
             }
             lock (_lock)
@@ -218,8 +260,22 @@ namespace BlueLineLSPDFR
                 _pendingIsTest = false;
             }
 
+            _lastSpokenPed = target;
             PedRecord rec = PoliceData.GetOrCreatePedRecord(target);
             PoliceData.LastInspectedPed = rec;
+
+            // CRITICAL: NEVER call TASK_TURN_PED_TO_FACE_ENTITY on a ped inside a car (that forces them to exit!)
+            if (target.IsInVehicle())
+            {
+                target.BlockPermanentEvents = true;
+                if (target.CurrentVehicle != null && target.CurrentVehicle.Exists())
+                    Function.Call(Hash.ROLL_DOWN_WINDOW, target.CurrentVehicle.Handle, 0);
+            }
+            else if (!SuspectAndEvidence.IsCuffed(target))
+            {
+                target.BlockPermanentEvents = true;
+                Function.Call((Hash)HASH_TASK_TURN_PED_TO_FACE_ENTITY, target.Handle, Game.Player.Character.Handle, 1200);
+            }
 
             List<string> hist;
             if (!_history.TryGetValue(target.Handle, out hist))
@@ -230,11 +286,11 @@ namespace BlueLineLSPDFR
             hist.Add("Officer: " + officerLine);
             if (hist.Count > 10) hist.RemoveRange(0, hist.Count - 10);
 
-            string sysPrompt = BuildSystemPrompt(target, rec);
+            string sysPrompt = BuildSystemPrompt(target, rec, officerLine);
             string conversation = string.Join("\n", hist.ToArray());
 
-            Function.Call((Hash)HASH_TASK_TURN_PED_TO_FACE_ENTITY, target.Handle, Game.Player.Character.Handle, 1200);
-            PoliceData.Subtitle("~b~Officer:~w~ \"" + officerLine + "\"", 3000);
+            // LSPatrol-style live dialogue subtitle while waiting for reply
+            PoliceData.Subtitle("~b~Officer:~w~ " + officerLine + "~n~~c~" + rec.FullName + ": ...~w~", 5000);
 
             ThreadPool.QueueUserWorkItem(_ =>
             {
@@ -243,6 +299,7 @@ namespace BlueLineLSPDFR
                 lock (_lock)
                 {
                     _pendingReplyPed = target;
+                    _pendingQuestion = officerLine;
                     _pendingReplyText = reply;
                     _pendingError = err;
                     _requestInFlight = false;
@@ -252,7 +309,6 @@ namespace BlueLineLSPDFR
 
         public static void TickSlow()
         {
-            // Poll iPad / on-screen keyboard result without blocking frames
             if (_keyboardOpen)
             {
                 int status = Function.Call<int>((Hash)HASH_UPDATE_KEYBOARD);
@@ -273,6 +329,7 @@ namespace BlueLineLSPDFR
             }
 
             string reply = null;
+            string question = null;
             string err = null;
             Ped target = null;
             bool isTest = false;
@@ -282,10 +339,12 @@ namespace BlueLineLSPDFR
                 if (_pendingReplyText != null || _pendingError != null)
                 {
                     reply = _pendingReplyText;
+                    question = _pendingQuestion;
                     err = _pendingError;
                     target = _pendingReplyPed;
                     isTest = _pendingIsTest;
                     _pendingReplyText = null;
+                    _pendingQuestion = null;
                     _pendingError = null;
                     _pendingReplyPed = null;
                 }
@@ -310,17 +369,36 @@ namespace BlueLineLSPDFR
             string mood = ExtractTag(reply, "MOOD");
             string action = ExtractTag(reply, "ACTION");
             string clean = StripTags(reply).Trim();
+            if (clean.StartsWith("\"") && clean.EndsWith("\"") && clean.Length > 2)
+                clean = clean.Substring(1, clean.Length - 2).Trim();
 
             List<string> hist;
             if (_history.TryGetValue(target.Handle, out hist))
                 hist.Add("Subject: " + clean);
 
             PedRecord rec = PoliceData.GetOrCreatePedRecord(target);
-            string color = mood == "ANGRY" ? "~r~" : (mood == "SCARED" || mood == "NERVOUS" ? "~y~" : "~w~");
-            PoliceData.Subtitle(color + rec.FullName + ":~w~ \"" + clean + "\"", 6500);
+            string color = mood == "ANGRY" ? "~r~" : (mood == "SCARED" || mood == "NERVOUS" ? "~y~" : "~g~");
+
+            // LSPatrol-style TWO-LINE written dialogue subtitle (keeps both question + answer visible!)
+            string qText = string.IsNullOrEmpty(question) ? "" : ("~b~Officer:~w~ " + question + "~n~");
+            PoliceData.Subtitle(qText + color + rec.FullName + ":~w~ " + clean, 10000);
 
             PlayMoodVoice(target, mood);
-            ApplyAiAction(target, rec, action);
+
+            // Auto-show photo ID card if officer asked for ID and subject cooperated!
+            if (!string.IsNullOrEmpty(question) && IsAskingForId(question) && action != "FLEE" && action != "FIGHT" && mood != "ANGRY")
+            {
+                VehicleRecord vrec = (target.IsInVehicle() && target.CurrentVehicle != null && target.CurrentVehicle.Exists())
+                    ? PoliceData.GetOrCreateVehicleRecord(target.CurrentVehicle, target)
+                    : TrafficStopAndALPR.TargetVehicleRec;
+                UiRenderer.ShowDocuments(rec, vrec, 10000);
+            }
+
+            // Guard against random over-reactions on polite greetings / ID checks
+            if (!string.IsNullOrEmpty(question) && IsSimpleGreetingOrIdCheck(question) && !rec.WillFleeOrFight)
+                action = "NONE";
+
+            ApplyAiAction(target, rec, action, question);
         }
 
         private static void PlayMoodVoice(Ped p, string mood)
@@ -333,14 +411,27 @@ namespace BlueLineLSPDFR
             Function.Call((Hash)HASH_PLAY_AMBIENT_SPEECH, p.Handle, speech, "SPEECH_PARAMS_FORCE_NORMAL");
         }
 
-        private static void ApplyAiAction(Ped target, PedRecord rec, string action)
+        private static void ApplyAiAction(Ped target, PedRecord rec, string action, string question)
         {
             if (SuspectAndEvidence.IsCuffed(target) || target.IsDead) return;
-            if (action == "SURRENDER")
+
+            if (action == "STEPOUT" || (!string.IsNullOrEmpty(question) && IsAskingToStepOut(question) && action != "FLEE" && action != "FIGHT"))
             {
-                target.BlockPermanentEvents = true;
-                Function.Call(Hash.TASK_HANDS_UP, target.Handle, 25000, Game.Player.Character.Handle, -1, false);
-                PoliceData.Notify("~g~[AI]~w~ " + rec.FullName + " surrendered!");
+                if (target.IsInVehicle())
+                {
+                    target.BlockPermanentEvents = true;
+                    target.Task.LeaveVehicle(LeaveVehicleFlags.LeaveDoorOpen);
+                }
+            }
+            else if (action == "SURRENDER")
+            {
+                // Only put hands up if standing — never pull a calm driver out of their car!
+                if (!target.IsInVehicle())
+                {
+                    target.BlockPermanentEvents = true;
+                    Function.Call(Hash.TASK_HANDS_UP, target.Handle, 25000, Game.Player.Character.Handle, -1, false);
+                    PoliceData.Notify("~g~[AI]~w~ " + rec.FullName + " put their hands up.");
+                }
             }
             else if (action == "FLEE")
             {
@@ -360,6 +451,7 @@ namespace BlueLineLSPDFR
             else if (action == "FIGHT")
             {
                 target.BlockPermanentEvents = false;
+                if (target.IsInVehicle()) target.Task.LeaveVehicle(LeaveVehicleFlags.LeaveDoorOpen);
                 if (rec.IsArmed && rec.HiddenWeapon != WeaponHash.Unarmed)
                     target.Weapons.Give(rec.HiddenWeapon, 90, true, true);
                 Function.Call(Hash.TASK_COMBAT_PED, target.Handle, Game.Player.Character.Handle, 0, 16);
@@ -371,7 +463,6 @@ namespace BlueLineLSPDFR
         {
             string res = CallGemini(key, DEFAULT_MODEL, sysPrompt, userText, out error);
             if (res != null) return res;
-            // Fallback to gemini-3.1-flash-lite if default model fails/404s
             string err2;
             string res2 = CallGemini(key, FALLBACK_MODEL, sysPrompt, userText, out err2);
             if (res2 != null) { error = null; return res2; }
@@ -384,7 +475,6 @@ namespace BlueLineLSPDFR
             error = null;
             try
             {
-                // TLS 1.2 (3072) for modern HTTPS endpoints
                 ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072 | SecurityProtocolType.Tls12;
                 string url = "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent";
                 HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
@@ -397,7 +487,7 @@ namespace BlueLineLSPDFR
                 string body = "{"
                     + "\"system_instruction\":{\"parts\":[{\"text\":\"" + JsonEscape(sysPrompt) + "\"}]},"
                     + "\"contents\":[{\"parts\":[{\"text\":\"" + JsonEscape(userText) + "\"}]}],"
-                    + "\"generationConfig\":{\"maxOutputTokens\":120,\"temperature\":0.9}"
+                    + "\"generationConfig\":{\"maxOutputTokens\":250,\"temperature\":0.7}"
                     + "}";
 
                 byte[] bytes = Encoding.UTF8.GetBytes(body);
@@ -523,46 +613,47 @@ namespace BlueLineLSPDFR
 
         public static NativeMenu BuildMenu(ObjectPool pool)
         {
-            NativeMenu menu = new NativeMenu("AI RP Chat", "Live Gemini Ped Conversations");
+            NativeMenu menu = new NativeMenu("AI RP Chat", "Live Gemini Dialogue");
             pool.Add(menu);
 
             NativeItem testBtn = new NativeItem("~b~Test AI Connection", "Verifies BlackPort HTTPS & API key.");
             testBtn.Activated += (s, e) => TestConnection();
             menu.Add(testBtn);
 
-            NativeItem typeBtn = new NativeItem("~g~Ask Custom Question (Keyboard/Mic)", "Tap iPad keyboard mic icon to talk!");
+            NativeItem typeBtn = new NativeItem("~g~Custom Question (Mic/Keys)", "Tap iPad keyboard mic icon to talk.");
             typeBtn.Activated += (s, e) => { menu.Visible = false; StartCustomKeyboardQuestion(); };
             menu.Add(typeBtn);
 
-            string[] quickLines =
+            string[,] quickLines =
             {
-                "Hello, I'm an officer. Can we talk for a second?",
-                "Where are you coming from and heading to?",
-                "Do you have your ID or license on you?",
-                "Have you had anything to drink or use tonight?",
-                "Anything illegal in your pockets or vehicle?",
-                "Why did someone call 911 on you?",
-                "Step out slowly and keep your hands where I can see them.",
-                "Calm down and cooperate with me so we can sort this out."
+                { "Greet / Can we talk?", "Hello, I'm an officer. Do you have a second to talk?" },
+                { "Where coming / going?", "Where are you coming from and where are you headed?" },
+                { "Ask for ID / License", "Can I see your driver's license or ID please?" },
+                { "Been drinking tonight?", "Have you had anything to drink or use tonight?" },
+                { "Anything illegal?", "Do you have anything illegal in your pockets or car?" },
+                { "Why did 911 call?", "Do you know why someone called 911 about this?" },
+                { "Step out of vehicle", "Please step out of the vehicle slowly for me." },
+                { "Calm down & cooperate", "Please calm down and cooperate with me." }
             };
 
-            foreach (string line in quickLines)
+            for (int i = 0; i < quickLines.GetLength(0); i++)
             {
-                string captured = line;
-                string label = line.Length > 34 ? line.Substring(0, 34) + "..." : line;
-                NativeItem qi = new NativeItem(label, line);
+                string label = quickLines[i, 0];
+                string fullLine = quickLines[i, 1];
+                NativeItem qi = new NativeItem(label, fullLine);
                 qi.Activated += (s, e) =>
                 {
                     menu.Visible = false;
-                    AskPed(FindTargetPed(), captured);
+                    AskPed(FindTargetPed(), fullLine);
                 };
                 menu.Add(qi);
             }
 
-            NativeItem clearMem = new NativeItem("Reset AI Memory", "Clears conversation history.");
+            NativeItem clearMem = new NativeItem("Reset Conversation", "Switch ped / clear AI memory.");
             clearMem.Activated += (s, e) =>
             {
                 _history.Clear();
+                _lastSpokenPed = null;
                 PoliceData.Notify("~y~[AI Chat]~w~ Cleared conversation memory.");
             };
             menu.Add(clearMem);
