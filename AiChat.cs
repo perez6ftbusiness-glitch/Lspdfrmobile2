@@ -15,18 +15,6 @@ namespace BlueLineLSPDFR
 {
     public static class AiChat
     {
-        [DllImport("winmm.dll", CharSet = CharSet.Auto, SetLastError = true)]
-        private static extern bool PlaySound(string pszSound, IntPtr hmod, uint fdwSound);
-
-        [DllImport("winmm.dll", EntryPoint = "PlaySoundA", SetLastError = true)]
-        private static extern bool PlaySoundBytes(byte[] data, IntPtr hmod, uint fdwSound);
-
-        [DllImport("winmm.dll", CharSet = CharSet.Auto)]
-        private static extern int mciSendString(string command, StringBuilder buffer, int bufferSize, IntPtr hwndCallback);
-
-        [DllImport("winmm.dll")]
-        private static extern int waveOutGetNumDevs();
-
         [DllImport("winmm.dll")]
         private static extern int waveOutOpen(out IntPtr hWaveOut, int uDeviceID, ref WAVEFORMATEX lpFormat, IntPtr dwCallback, IntPtr dwInstance, uint dwFlags);
 
@@ -67,10 +55,17 @@ namespace BlueLineLSPDFR
             public IntPtr reserved;
         }
 
-        private const uint SND_ASYNC = 0x0001;
-        private const uint SND_NODEFAULT = 0x0002;
-        private const uint SND_MEMORY = 0x0004;
-        private const uint SND_FILENAME = 0x00020000;
+        private class RadioJob
+        {
+            public string CacheKey;
+            public string SpokenText;
+            public string VoiceName;
+            public bool UseCache;
+            public string HudSpeaker;
+            public string HudColor;
+            public string HudText;
+            public string HudOfficer;
+        }
 
         private const ulong HASH_PLAY_AMBIENT_SPEECH = 0x8E04FEDD28D42462;
         private const ulong HASH_DISPLAY_KEYBOARD = 0x00DC833F2568DBF6;
@@ -101,6 +96,9 @@ namespace BlueLineLSPDFR
             @"mods\scripthook\scripts\gemini_key.txt"
         };
 
+        public static bool RadioVoiceEnabled = true;
+        public static bool SuppressRadio = false;
+
         private static readonly object _lock = new object();
         private static bool _requestInFlight = false;
         private static bool _keyboardOpen = false;
@@ -113,11 +111,16 @@ namespace BlueLineLSPDFR
         private static string _pendingError = null;
         private static bool _pendingIsTest = false;
 
-        private static string _pendingWavPath = null;
-        private static string _pendingWavLabel = null;
-        private static string _pendingWavError = null;
-        private static GCHandle _pinnedMemHandle;
-        private static bool _hasPinnedMem = false;
+        // Pending HUD update triggered from radio worker thread
+        private static string _pendingHudOff = null;
+        private static string _pendingHudSpk = null;
+        private static string _pendingHudClr = null;
+        private static string _pendingHudTxt = null;
+
+        // Dedicated background radio audio queue
+        private static readonly Queue<RadioJob> _radioQueue = new Queue<RadioJob>();
+        private static readonly AutoResetEvent _radioWake = new AutoResetEvent(false);
+        private static bool _radioWorkerStarted = false;
 
         private static string _cardLineOfficer = "";
         private static string _cardLineSubjectA = "";
@@ -162,6 +165,211 @@ namespace BlueLineLSPDFR
             }
             catch { }
             return dir;
+        }
+
+        private static void EnsureRadioWorker()
+        {
+            if (_radioWorkerStarted) return;
+            _radioWorkerStarted = true;
+            Thread t = new Thread(RadioWorkerLoop) { IsBackground = true };
+            t.Start();
+        }
+
+        private static void RadioWorkerLoop()
+        {
+            while (true)
+            {
+                RadioJob job = null;
+                lock (_lock)
+                {
+                    if (_radioQueue.Count > 0)
+                        job = _radioQueue.Dequeue();
+                }
+
+                if (job == null)
+                {
+                    _radioWake.WaitOne(500);
+                    continue;
+                }
+
+                try
+                {
+                    string key = LoadApiKey();
+                    if (string.IsNullOrEmpty(key)) continue;
+
+                    string filePath = Path.Combine(GetCacheDir(), job.CacheKey + ".wav");
+                    byte[] wav = null;
+
+                    if (job.UseCache && File.Exists(filePath))
+                    {
+                        wav = File.ReadAllBytes(filePath);
+                    }
+                    else
+                    {
+                        string err;
+                        wav = CallGeminiTtsWithFallback(key, job.SpokenText, job.VoiceName, out err);
+                        if (wav != null)
+                        {
+                            try { File.WriteAllBytes(filePath, wav); } catch { }
+                        }
+                    }
+
+                    if (wav != null)
+                    {
+                        lock (_lock)
+                        {
+                            _pendingHudOff = job.HudOfficer;
+                            _pendingHudSpk = job.HudSpeaker;
+                            _pendingHudClr = job.HudColor;
+                            _pendingHudTxt = job.HudText;
+                        }
+                        PlayWavSyncWaveOut(wav);
+                        Thread.Sleep(180);
+                    }
+                }
+                catch { }
+            }
+        }
+
+        private static void PlayWavSyncWaveOut(byte[] wavBytes)
+        {
+            if (wavBytes == null || wavBytes.Length <= 44) return;
+
+            int sampleRate = BitConverter.ToInt32(wavBytes, 24);
+            int byteRate = BitConverter.ToInt32(wavBytes, 28);
+            short channels = BitConverter.ToInt16(wavBytes, 22);
+            short bits = BitConverter.ToInt16(wavBytes, 34);
+            if (sampleRate <= 0) sampleRate = 24000;
+            if (byteRate <= 0) byteRate = sampleRate * 2;
+            if (channels <= 0) channels = 1;
+            if (bits <= 0) bits = 16;
+
+            int pcmLen = wavBytes.Length - 44;
+            byte[] pcm = new byte[pcmLen];
+            Buffer.BlockCopy(wavBytes, 44, pcm, 0, pcmLen);
+
+            WAVEFORMATEX fmt = new WAVEFORMATEX
+            {
+                wFormatTag = 1,
+                nChannels = (ushort)channels,
+                nSamplesPerSec = (uint)sampleRate,
+                nAvgBytesPerSec = (uint)byteRate,
+                nBlockAlign = (ushort)((channels * bits) / 8),
+                wBitsPerSample = (ushort)bits,
+                cbSize = 0
+            };
+
+            IntPtr hWo;
+            int woOpen = waveOutOpen(out hWo, -1, ref fmt, IntPtr.Zero, IntPtr.Zero, 0);
+            if (woOpen != 0 || hWo == IntPtr.Zero) return;
+
+            GCHandle pcmPin = GCHandle.Alloc(pcm, GCHandleType.Pinned);
+            IntPtr pHdr = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(WAVEHDR)));
+            try
+            {
+                WAVEHDR hdr = new WAVEHDR
+                {
+                    lpData = pcmPin.AddrOfPinnedObject(),
+                    dwBufferLength = (uint)pcmLen,
+                    dwFlags = 0,
+                    dwLoops = 0
+                };
+                Marshal.StructureToPtr(hdr, pHdr, false);
+
+                if (waveOutPrepareHeader(hWo, pHdr, Marshal.SizeOf(typeof(WAVEHDR))) == 0)
+                {
+                    if (waveOutWrite(hWo, pHdr, Marshal.SizeOf(typeof(WAVEHDR))) == 0)
+                    {
+                        int durationMs = (int)Math.Min(15000, Math.Max(600, (pcmLen * 1000L) / byteRate));
+                        Thread.Sleep(durationMs + 150);
+                    }
+                    waveOutUnprepareHeader(hWo, pHdr, Marshal.SizeOf(typeof(WAVEHDR)));
+                }
+            }
+            finally
+            {
+                try { waveOutClose(hWo); } catch { }
+                try { Marshal.FreeHGlobal(pHdr); } catch { }
+                try { pcmPin.Free(); } catch { }
+            }
+        }
+
+        public static void PlayRadioExchange(string cacheKeyPrefix, string officerSpoken, string dispatchSpoken,
+            string officerHud, string dispatchHud, bool useCache = true)
+        {
+            if (!RadioVoiceEnabled || SuppressRadio) return;
+            if (string.IsNullOrEmpty(LoadApiKey())) return;
+
+            EnsureRadioWorker();
+            lock (_lock)
+            {
+                // Cap queue so rapid button taps don't stack up
+                if (_radioQueue.Count > 4) return;
+                _radioQueue.Enqueue(new RadioJob
+                {
+                    CacheKey = cacheKeyPrefix + "_off",
+                    SpokenText = officerSpoken,
+                    VoiceName = "Charon",
+                    UseCache = useCache,
+                    HudOfficer = officerHud,
+                    HudSpeaker = "Dispatch",
+                    HudColor = "~b~",
+                    HudText = "..."
+                });
+                _radioQueue.Enqueue(new RadioJob
+                {
+                    CacheKey = cacheKeyPrefix + "_disp",
+                    SpokenText = dispatchSpoken,
+                    VoiceName = "Kore",
+                    UseCache = useCache,
+                    HudOfficer = officerHud,
+                    HudSpeaker = "Dispatch",
+                    HudColor = "~g~",
+                    HudText = dispatchHud
+                });
+            }
+            _radioWake.Set();
+        }
+
+        public static void PlayDispatchOnly(string cacheKey, string dispatchSpoken, string titleHud, string dispatchHud, bool useCache = true)
+        {
+            if (!RadioVoiceEnabled || SuppressRadio) return;
+            if (string.IsNullOrEmpty(LoadApiKey())) return;
+
+            EnsureRadioWorker();
+            lock (_lock)
+            {
+                if (_radioQueue.Count > 4) return;
+                _radioQueue.Enqueue(new RadioJob
+                {
+                    CacheKey = cacheKey,
+                    SpokenText = dispatchSpoken,
+                    VoiceName = "Kore",
+                    UseCache = useCache,
+                    HudOfficer = titleHud,
+                    HudSpeaker = "Dispatch",
+                    HudColor = "~b~",
+                    HudText = dispatchHud
+                });
+            }
+            _radioWake.Set();
+        }
+
+        public static void TestRadioVoice()
+        {
+            _cachedKey = null;
+            if (string.IsNullOrEmpty(LoadApiKey()))
+            {
+                PoliceData.Notify("~r~[Radio Voice]~w~ Missing gemini_key.txt in scripts/");
+                return;
+            }
+            PlayRadioExchange(
+                "test_1041_v2",
+                "Dispatch, show me Sam forty-four, ten forty-one, in service.",
+                "Copy Sam forty-four, showing you ten forty-one, in service.",
+                "Dispatch, show me SAM-44 10-41.",
+                "Copy SAM-44, showing you 10-41, in service.",
+                true);
         }
 
         private static void ShowDialogueCard(string officerLine, string subjectName, string subjectColor, string subjectText, int durationMs)
@@ -224,148 +432,6 @@ namespace BlueLineLSPDFR
             DrawTextLine(_cardLineSubjectA, 0.232f, topY + 0.047f, 0.37f);
             if (hasSecondLine)
                 DrawTextLine(_cardLineSubjectB, 0.232f, topY + 0.079f, 0.37f);
-        }
-
-        public static void TestRadioVoice()
-        {
-            _cachedKey = null;
-            string key = LoadApiKey();
-            if (string.IsNullOrEmpty(key))
-            {
-                PoliceData.Notify("~r~[Radio Voice]~w~ Missing gemini_key.txt in scripts/");
-                return;
-            }
-            lock (_lock)
-            {
-                if (_requestInFlight) { PoliceData.Notify("~y~[Radio Voice]~w~ Busy, wait a moment..."); return; }
-                _requestInFlight = true;
-            }
-
-            string cacheFile = Path.Combine(GetCacheDir(), "test_1041_dispatch.wav");
-            string spoken = "Copy Sam forty-four, showing you ten forty-one, in service.";
-            ShowDialogueCard("Dispatch, show me SAM-44 10-41.", "Dispatch Radio", "~b~", "Testing audio output...", 9000);
-
-            ThreadPool.QueueUserWorkItem(_ =>
-            {
-                string err = null;
-                try
-                {
-                    if (!File.Exists(cacheFile))
-                    {
-                        byte[] wav = CallGeminiTtsWithFallback(key, spoken, "Kore", out err);
-                        if (wav != null) File.WriteAllBytes(cacheFile, wav);
-                    }
-                }
-                catch (Exception ex) { err = ex.Message; }
-
-                lock (_lock)
-                {
-                    _pendingWavPath = (err == null && File.Exists(cacheFile)) ? cacheFile : null;
-                    _pendingWavLabel = spoken;
-                    _pendingWavError = err;
-                    _requestInFlight = false;
-                }
-            });
-        }
-
-        private static void TryPlayWavFile(string fullPath)
-        {
-            string abs = Path.GetFullPath(fullPath);
-            byte[] wavBytes;
-            try { wavBytes = File.ReadAllBytes(abs); }
-            catch (Exception ex) { PoliceData.Notify("~r~[Audio]~w~ Read err: " + ex.Message); return; }
-
-            // 1) Check waveOut device count & MCI real status
-            int devs = -1;
-            try { devs = waveOutGetNumDevs(); } catch { devs = -2; }
-
-            StringBuilder mciBuf = new StringBuilder(64);
-            string mciLen = "err";
-            try
-            {
-                mciSendString("close blradio", null, 0, IntPtr.Zero);
-                int r1 = mciSendString("open \"" + abs + "\" type waveaudio alias blradio", null, 0, IntPtr.Zero);
-                int r2 = mciSendString("status blradio length", mciBuf, 64, IntPtr.Zero);
-                mciLen = r1 + "/" + r2 + "/'" + mciBuf.ToString() + "'";
-                mciSendString("close blradio", null, 0, IntPtr.Zero);
-            }
-            catch { }
-
-            // 2) Try PlaySound from RAM (SND_MEMORY)
-            bool memOk = false;
-            int memErr = 0;
-            try
-            {
-                PlaySoundBytes(null, IntPtr.Zero, 0);
-                if (_hasPinnedMem) { _pinnedMemHandle.Free(); _hasPinnedMem = false; }
-                _pinnedMemHandle = GCHandle.Alloc(wavBytes, GCHandleType.Pinned);
-                _hasPinnedMem = true;
-                memOk = PlaySoundBytes(wavBytes, IntPtr.Zero, SND_MEMORY | SND_ASYNC | SND_NODEFAULT);
-                memErr = Marshal.GetLastWin32Error();
-                if (memOk)
-                {
-                    PoliceData.Notify("~g~[Audio]~w~ SND_MEMORY=true! devs=" + devs + " mci=" + mciLen);
-                    return;
-                }
-            }
-            catch (Exception ex) { memErr = -99; PoliceData.Notify("~y~SND_MEMORY exc: " + ex.Message); }
-
-            // 3) Try direct low-level waveOutOpen + waveOutWrite (using raw PCM after 44-byte WAV header)
-            int woOpen = -1;
-            int woWrite = -1;
-            try
-            {
-                if (wavBytes.Length > 44)
-                {
-                    byte[] pcm = new byte[wavBytes.Length - 44];
-                    Buffer.BlockCopy(wavBytes, 44, pcm, 0, pcm.Length);
-
-                    WAVEFORMATEX fmt = new WAVEFORMATEX
-                    {
-                        wFormatTag = 1,
-                        nChannels = 1,
-                        nSamplesPerSec = 24000,
-                        nAvgBytesPerSec = 48000,
-                        nBlockAlign = 2,
-                        wBitsPerSample = 16,
-                        cbSize = 0
-                    };
-
-                    IntPtr hWo;
-                    woOpen = waveOutOpen(out hWo, -1, ref fmt, IntPtr.Zero, IntPtr.Zero, 0);
-                    if (woOpen == 0 && hWo != IntPtr.Zero)
-                    {
-                        GCHandle pcmPin = GCHandle.Alloc(pcm, GCHandleType.Pinned);
-                        WAVEHDR hdr = new WAVEHDR
-                        {
-                            lpData = pcmPin.AddrOfPinnedObject(),
-                            dwBufferLength = (uint)pcm.Length,
-                            dwFlags = 0,
-                            dwLoops = 0
-                        };
-                        IntPtr pHdr = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(WAVEHDR)));
-                        Marshal.StructureToPtr(hdr, pHdr, false);
-
-                        int prep = waveOutPrepareHeader(hWo, pHdr, Marshal.SizeOf(typeof(WAVEHDR)));
-                        woWrite = prep == 0 ? waveOutWrite(hWo, pHdr, Marshal.SizeOf(typeof(WAVEHDR))) : prep;
-
-                        // Clean up asynchronously after playback duration
-                        int ms = Math.Max(1500, (pcm.Length / 48) + 800);
-                        ThreadPool.QueueUserWorkItem(_ =>
-                        {
-                            Thread.Sleep(ms);
-                            try { waveOutUnprepareHeader(hWo, pHdr, Marshal.SizeOf(typeof(WAVEHDR))); } catch { }
-                            try { waveOutClose(hWo); } catch { }
-                            try { Marshal.FreeHGlobal(pHdr); } catch { }
-                            try { pcmPin.Free(); } catch { }
-                        });
-                    }
-                }
-            }
-            catch (Exception ex) { woOpen = -99; PoliceData.Notify("~y~waveOut exc: " + ex.Message); }
-
-            PoliceData.Notify(string.Format("~b~[Audio Debug]~w~ devs={0} mem={1}({2}) mci={3} wo={4}/{5}",
-                devs, memOk, memErr, mciLen, woOpen, woWrite));
         }
 
         public static Ped FindTargetPed()
@@ -624,31 +690,23 @@ namespace BlueLineLSPDFR
                 }
             }
 
-            string wavPath = null;
-            string wavLabel = null;
-            string wavErr = null;
+            string rOff = null, rSpk = null, rClr = null, rTxt = null;
             lock (_lock)
             {
-                if (_pendingWavPath != null || _pendingWavError != null)
+                if (_pendingHudTxt != null)
                 {
-                    wavPath = _pendingWavPath;
-                    wavLabel = _pendingWavLabel;
-                    wavErr = _pendingWavError;
-                    _pendingWavPath = null;
-                    _pendingWavLabel = null;
-                    _pendingWavError = null;
+                    rOff = _pendingHudOff;
+                    rSpk = _pendingHudSpk;
+                    rClr = _pendingHudClr;
+                    rTxt = _pendingHudTxt;
+                    _pendingHudOff = null;
+                    _pendingHudSpk = null;
+                    _pendingHudClr = null;
+                    _pendingHudTxt = null;
                 }
             }
-            if (wavErr != null)
-            {
-                ShowDialogueCard("Radio Voice Test", "TTS Error", "~r~", wavErr, 9000);
-                PoliceData.Notify("~r~[Radio Voice Error]~w~ " + wavErr);
-            }
-            else if (wavPath != null)
-            {
-                ShowDialogueCard("Dispatch, show me SAM-44 10-41.", "Dispatch Radio", "~g~", wavLabel, 8000);
-                TryPlayWavFile(wavPath);
-            }
+            if (rTxt != null)
+                ShowDialogueCard(rOff ?? "", rSpk ?? "Dispatch", rClr ?? "~b~", rTxt, 7500);
 
             string reply = null;
             string question = null;
@@ -864,6 +922,7 @@ namespace BlueLineLSPDFR
             double lpPrev = 0;
             double hpAlpha = 0.92;
             double lpAlpha = 0.55;
+            int tailStart = Math.Max(0, samples - (sampleRate * 3) / 100);
 
             for (int i = 0; i < samples; i++)
             {
@@ -880,12 +939,14 @@ namespace BlueLineLSPDFR
                 if (y > 0.95) y = 0.95;
                 else if (y < -0.95) y = -0.95;
 
+                // Motorola key-up + mic-release chirp
                 if (i < (sampleRate * 4) / 100)
-                {
-                    y += Math.Sin(2.0 * Math.PI * 1200.0 * i / sampleRate) * 0.12;
-                    if (y > 0.98) y = 0.98;
-                    if (y < -0.98) y = -0.98;
-                }
+                    y += Math.Sin(2.0 * Math.PI * 1250.0 * i / sampleRate) * 0.12;
+                else if (i >= tailStart)
+                    y += Math.Sin(2.0 * Math.PI * 950.0 * i / sampleRate) * 0.08;
+
+                if (y > 0.98) y = 0.98;
+                else if (y < -0.98) y = -0.98;
 
                 short os = (short)(y * 32767.0);
                 outBytes[i * 2] = (byte)(os & 0xFF);
@@ -1091,7 +1152,11 @@ namespace BlueLineLSPDFR
             NativeMenu menu = new NativeMenu("AI RP Chat", "Live Gemini Dialogue & Radio");
             pool.Add(menu);
 
-            NativeItem testVoice = new NativeItem("~b~Test Radio Voice (10-41)", "Tests real AI Dispatch speaker audio.");
+            NativeCheckboxItem radioToggle = new NativeCheckboxItem("Radio Voice (Officer/Dispatch)", "AI voice radio for duty, backup & calls.", RadioVoiceEnabled);
+            radioToggle.CheckboxChanged += (s, e) => RadioVoiceEnabled = radioToggle.Checked;
+            menu.Add(radioToggle);
+
+            NativeItem testVoice = new NativeItem("~b~Test Radio Voice (10-41)", "Plays 2-way Officer + Dispatch radio.");
             testVoice.Activated += (s, e) => { menu.Visible = false; TestRadioVoice(); };
             menu.Add(testVoice);
 
