@@ -11,6 +11,7 @@ namespace BlueLineLSPDFR
     public class OutfitPreset
     {
         public string Name;
+        public string ModelName = "";
         public PedHash Model;
         public bool IsFreemode;
         public int HeadDraw, HeadTex;
@@ -35,7 +36,8 @@ namespace BlueLineLSPDFR
     {
         public static OutfitPreset CurrentOutfit = new OutfitPreset
         {
-            Name = "LSPD Male (Total Cop Overhaul)",
+            Name = "LSPD Officer (EUP s_m_y_cop_02)",
+            ModelName = "s_m_y_cop_02",
             Model = PedHash.Cop01SMY,
             IsFreemode = false,
             HatDraw = -1,
@@ -56,18 +58,77 @@ namespace BlueLineLSPDFR
             "polnscout", "polnscout3", "bcsoalamo", "bcsostanier"
         };
 
+        // Exact add-on ped names imported from your euppeds pack
+        public static readonly string[] LspdPedPool =
+        {
+            "s_m_y_cop_02", "s_m_y_copb_01", "s_f_y_copb_01",
+            "s_m_y_rhcop_01", "s_f_y_rhcop_01", "s_m_y_dpcop_01", "s_f_y_dpcop_01",
+            "s_m_y_aircop_01", "s_f_y_aircop_01", "s_m_y_portcop_01", "s_f_y_portcop_01"
+        };
+
+        public static readonly string[] BcsoPedPool =
+        {
+            "s_m_y_sheriff_02", "s_m_y_deputy_01", "s_m_y_deputy_02", "s_f_y_deputy_01"
+        };
+
+        public static readonly string[] SahpPedPool =
+        {
+            "s_m_y_hwaycop_02", "s_f_y_hwaycop_02"
+        };
+
+        public static readonly string[] SwatPedPool =
+        {
+            "s_m_y_swat_02", "s_f_y_swat_01", "s_f_y_swat_02",
+            "s_m_y_hrt_01", "s_m_y_hrt_02", "s_f_y_hrt_01", "s_f_y_hrt_02",
+            "s_m_y_seb_01", "s_m_y_seb_02", "s_f_y_seb_02",
+            "s_m_y_tru_01", "s_f_y_tru_01"
+        };
+
+        public static readonly string[] CoronerPedPool =
+        {
+            "s_m_m_coroner_01", "s_f_y_coroner_01"
+        };
+
         public static bool UseAddOnsForAi = true;
+        public static bool UseEupPedsForAi = true;
         private static int _lastRandomIdx = -1;
 
         public static readonly List<OutfitPreset> OutfitPresets = new List<OutfitPreset>
         {
-            new OutfitPreset { Name = "LSPD Male (Total Cop Overhaul)", Model = PedHash.Cop01SMY, IsFreemode = false, HeadDraw = 1, HatDraw = -1, GlassesDraw = -1 },
-            new OutfitPreset { Name = "LSPD Female (Total Cop Overhaul)", Model = PedHash.Cop01SFY, IsFreemode = false, HeadDraw = 0, HatDraw = -1, GlassesDraw = -1 },
-            new OutfitPreset { Name = "BCSO Sheriff Deputy", Model = PedHash.Sheriff01SMY, IsFreemode = false, HeadDraw = 1, HatDraw = 0, GlassesDraw = -1 },
-            new OutfitPreset { Name = "BCSO Female Deputy", Model = PedHash.Sheriff01SFY, IsFreemode = false, HeadDraw = 0, HatDraw = -1, GlassesDraw = -1 },
-            new OutfitPreset { Name = "SAHP Highway Trooper", Model = PedHash.Hwaycop01SMY, IsFreemode = false, HeadDraw = 1, HatDraw = 0, GlassesDraw = 0 },
-            new OutfitPreset { Name = "FIB / Detective Agent", Model = PedHash.FibOffice01SMM, IsFreemode = false, HeadDraw = 0, HatDraw = -1, GlassesDraw = -1 },
-            new OutfitPreset { Name = "SWAT Tactical Operator", Model = PedHash.Swat01SMY, IsFreemode = false, HeadDraw = 0, HatDraw = -1, GlassesDraw = -1 }
+            // EUP / PEDS Overhaul add-on uniforms
+            new OutfitPreset { Name = "LSPD Officer (s_m_y_cop_02)", ModelName = "s_m_y_cop_02", Model = PedHash.Cop01SMY, HatDraw = -1, GlassesDraw = -1 },
+            new OutfitPreset { Name = "LSPD Beat Cop M (s_m_y_copb_01)", ModelName = "s_m_y_copb_01", Model = PedHash.Cop01SMY, HatDraw = -1, GlassesDraw = -1 },
+            new OutfitPreset { Name = "LSPD Beat Cop F (s_f_y_copb_01)", ModelName = "s_f_y_copb_01", Model = PedHash.Cop01SFY, HatDraw = -1, GlassesDraw = -1 },
+            new OutfitPreset { Name = "Rockford Hills PD M (rhcop)", ModelName = "s_m_y_rhcop_01", Model = PedHash.Cop01SMY, HatDraw = -1, GlassesDraw = -1 },
+            new OutfitPreset { Name = "Rockford Hills PD F (rhcop)", ModelName = "s_f_y_rhcop_01", Model = PedHash.Cop01SFY, HatDraw = -1, GlassesDraw = -1 },
+            new OutfitPreset { Name = "Del Perro PD M (dpcop)", ModelName = "s_m_y_dpcop_01", Model = PedHash.Cop01SMY, HatDraw = -1, GlassesDraw = -1 },
+            new OutfitPreset { Name = "Del Perro PD F (dpcop)", ModelName = "s_f_y_dpcop_01", Model = PedHash.Cop01SFY, HatDraw = -1, GlassesDraw = -1 },
+            new OutfitPreset { Name = "LSIA Airport PD M (aircop)", ModelName = "s_m_y_aircop_01", Model = PedHash.Cop01SMY, HatDraw = -1, GlassesDraw = -1 },
+            new OutfitPreset { Name = "Port Police M (portcop)", ModelName = "s_m_y_portcop_01", Model = PedHash.Cop01SMY, HatDraw = -1, GlassesDraw = -1 },
+            new OutfitPreset { Name = "BCSO Sheriff (sheriff_02)", ModelName = "s_m_y_sheriff_02", Model = PedHash.Sheriff01SMY, HatDraw = -1, GlassesDraw = -1 },
+            new OutfitPreset { Name = "BCSO Deputy M (deputy_01)", ModelName = "s_m_y_deputy_01", Model = PedHash.Sheriff01SMY, HatDraw = -1, GlassesDraw = -1 },
+            new OutfitPreset { Name = "BCSO Deputy M2 (deputy_02)", ModelName = "s_m_y_deputy_02", Model = PedHash.Sheriff01SMY, HatDraw = -1, GlassesDraw = -1 },
+            new OutfitPreset { Name = "BCSO Deputy F (deputy_01)", ModelName = "s_f_y_deputy_01", Model = PedHash.Sheriff01SFY, HatDraw = -1, GlassesDraw = -1 },
+            new OutfitPreset { Name = "SAHP Trooper M (hwaycop_02)", ModelName = "s_m_y_hwaycop_02", Model = PedHash.Hwaycop01SMY, HatDraw = -1, GlassesDraw = -1 },
+            new OutfitPreset { Name = "SAHP Trooper F (hwaycop_02)", ModelName = "s_f_y_hwaycop_02", Model = PedHash.Hwaycop01SMY, HatDraw = -1, GlassesDraw = -1 },
+            new OutfitPreset { Name = "SWAT Tactical M (swat_02)", ModelName = "s_m_y_swat_02", Model = PedHash.Swat01SMY, HatDraw = -1, GlassesDraw = -1 },
+            new OutfitPreset { Name = "SWAT Tactical F (swat_01)", ModelName = "s_f_y_swat_01", Model = PedHash.Swat01SMY, HatDraw = -1, GlassesDraw = -1 },
+            new OutfitPreset { Name = "FIB HRT M (s_m_y_hrt_01)", ModelName = "s_m_y_hrt_01", Model = PedHash.Swat01SMY, HatDraw = -1, GlassesDraw = -1 },
+            new OutfitPreset { Name = "BCSO SEB M (s_m_y_seb_01)", ModelName = "s_m_y_seb_01", Model = PedHash.Swat01SMY, HatDraw = -1, GlassesDraw = -1 },
+            new OutfitPreset { Name = "Tactical TRU M (s_m_y_tru_01)", ModelName = "s_m_y_tru_01", Model = PedHash.Swat01SMY, HatDraw = -1, GlassesDraw = -1 },
+            new OutfitPreset { Name = "Park Ranger M (ranger_02)", ModelName = "s_m_y_ranger_02", Model = PedHash.Sheriff01SMY, HatDraw = -1, GlassesDraw = -1 },
+            new OutfitPreset { Name = "Prison Guard F (prisguard)", ModelName = "s_f_y_prisguard_01", Model = PedHash.Cop01SFY, HatDraw = -1, GlassesDraw = -1 },
+            new OutfitPreset { Name = "EMS Paramedic F (euppeds)", ModelName = "s_f_y_paramedic_01", Model = PedHash.Paramedic01SMM, HatDraw = -1, GlassesDraw = -1 },
+            new OutfitPreset { Name = "Firefighter M (fireman_02)", ModelName = "s_m_y_fireman_02", Model = PedHash.Fireman01SMY, HatDraw = -1, GlassesDraw = -1 },
+            new OutfitPreset { Name = "Coroner M (coroner_01)", ModelName = "s_m_m_coroner_01", Model = PedHash.Doctor01SMM, HatDraw = -1, GlassesDraw = -1 },
+
+            // Vanilla / Total Cop Overhaul presets
+            new OutfitPreset { Name = "Vanilla/TCO LSPD Male", ModelName = "", Model = PedHash.Cop01SMY, HeadDraw = 1, HatDraw = -1, GlassesDraw = -1 },
+            new OutfitPreset { Name = "Vanilla/TCO LSPD Female", ModelName = "", Model = PedHash.Cop01SFY, HeadDraw = 0, HatDraw = -1, GlassesDraw = -1 },
+            new OutfitPreset { Name = "Vanilla/TCO BCSO Deputy", ModelName = "", Model = PedHash.Sheriff01SMY, HeadDraw = 1, HatDraw = 0, GlassesDraw = -1 },
+            new OutfitPreset { Name = "Vanilla/TCO SAHP Trooper", ModelName = "", Model = PedHash.Hwaycop01SMY, HeadDraw = 1, HatDraw = 0, GlassesDraw = 0 },
+            new OutfitPreset { Name = "Vanilla/TCO FIB Agent", ModelName = "", Model = PedHash.FibOffice01SMM, HeadDraw = 0, HatDraw = -1, GlassesDraw = -1 },
+            new OutfitPreset { Name = "Vanilla/TCO SWAT", ModelName = "", Model = PedHash.Swat01SMY, HeadDraw = 0, HatDraw = -1, GlassesDraw = -1 }
         };
 
         public static readonly List<FleetPreset> FleetPresets = new List<FleetPreset>
@@ -92,19 +153,49 @@ namespace BlueLineLSPDFR
         public static string GetRandomLspdCar() { return UseAddOnsForAi ? LspdPatrolPool[PoliceData.Rng.Next(LspdPatrolPool.Length)] : "police3"; }
         public static string GetRandomBcsoCar() { return UseAddOnsForAi ? BcsoPatrolPool[PoliceData.Rng.Next(BcsoPatrolPool.Length)] : "sheriff2"; }
 
+        public static string GetRandomLspdPed() { return UseEupPedsForAi ? LspdPedPool[PoliceData.Rng.Next(LspdPedPool.Length)] : ""; }
+        public static string GetRandomBcsoPed() { return UseEupPedsForAi ? BcsoPedPool[PoliceData.Rng.Next(BcsoPedPool.Length)] : ""; }
+        public static string GetRandomSahpPed() { return UseEupPedsForAi ? SahpPedPool[PoliceData.Rng.Next(SahpPedPool.Length)] : ""; }
+        public static string GetRandomSwatPed() { return UseEupPedsForAi ? SwatPedPool[PoliceData.Rng.Next(SwatPedPool.Length)] : ""; }
+        public static string GetRandomCoronerPed() { return UseEupPedsForAi ? CoronerPedPool[PoliceData.Rng.Next(CoronerPedPool.Length)] : ""; }
+        public static string GetRandomEmsPed() { return (UseEupPedsForAi && PoliceData.Rng.Next(2) == 0) ? "s_f_y_paramedic_01" : ""; }
+        public static string GetFirePed() { return UseEupPedsForAi ? "s_m_y_fireman_02" : ""; }
+        public static string GetAirPilotPed() { return UseEupPedsForAi ? "s_m_y_aircop_01" : ""; }
+
+        public static Model ResolvePedModel(string modelName, PedHash fallbackHash)
+        {
+            if (!string.IsNullOrEmpty(modelName))
+            {
+                Model am = new Model(modelName);
+                if (am.IsValid && am.IsInCdImage)
+                {
+                    am.Request(700);
+                    if (am.IsLoaded) return am;
+                }
+            }
+            Model fm = new Model(fallbackHash);
+            fm.Request(600);
+            if (!fm.IsValid)
+            {
+                fm = new Model(PedHash.Cop01SMY);
+                fm.Request(600);
+            }
+            return fm;
+        }
+
         public static void ApplyPresetToPlayer(OutfitPreset preset)
         {
             if (preset == null) return;
             CurrentOutfit = CopyPreset(preset);
 
-            Model m = new Model(preset.Model);
-            m.Request(900);
+            Model m = ResolvePedModel(preset.ModelName, preset.Model);
             if (!m.IsValid) return;
 
             Game.Player.ChangeModel(m);
             Ped p = Game.Player.Character;
             Function.Call(Hash.SET_PED_DEFAULT_COMPONENT_VARIATION, p.Handle);
-            ApplyComponentsToPed(p, CurrentOutfit);
+            if (string.IsNullOrEmpty(preset.ModelName))
+                ApplyComponentsToPed(p, CurrentOutfit);
 
             p.Armor = 100;
             p.Weapons.Give(WeaponHash.StunGun, 1, false, true);
@@ -112,7 +203,6 @@ namespace BlueLineLSPDFR
             p.Weapons.Give(WeaponHash.CarbineRifle, 240, false, true);
             p.Weapons.Give(WeaponHash.Flashlight, 1, false, true);
             p.Weapons.Give(WeaponHash.Nightstick, 1, false, true);
-            Function.Call(Hash.SET_POLICE_IGNORE_PLAYER, Game.Player.Handle, true);
 
             PoliceData.Notify("~b~[Wardrobe]~w~ Equipped: " + preset.Name);
         }
@@ -158,20 +248,28 @@ namespace BlueLineLSPDFR
 
         public static Ped SpawnStyledOfficer(Vector3 pos, float heading)
         {
-            return SpawnOfficerByModel(CurrentOutfit.Model, pos, heading, WeaponHash.Unarmed);
+            return SpawnOfficerByName(CurrentOutfit.ModelName, CurrentOutfit.Model, pos, heading, WeaponHash.Unarmed);
         }
 
         public static Ped SpawnOfficerByModel(PedHash hash, Vector3 pos, float heading, WeaponHash rifle = WeaponHash.Unarmed)
         {
-            Model m = new Model(hash);
-            m.Request(600);
-            if (!m.IsValid) m = new Model(PedHash.Cop01SMY);
+            return SpawnOfficerByName("", hash, pos, heading, rifle);
+        }
 
+        public static Ped SpawnOfficerByName(string modelName, PedHash fallbackHash, Vector3 pos, float heading, WeaponHash rifle = WeaponHash.Unarmed)
+        {
+            Model m = ResolvePedModel(modelName, fallbackHash);
             Ped p = World.CreatePed(m, pos, heading);
             if (p != null && p.Exists())
             {
-                Function.Call(Hash.SET_PED_DEFAULT_COMPONENT_VARIATION, p.Handle);
-                if (hash == CurrentOutfit.Model) ApplyComponentsToPed(p, CurrentOutfit);
+                if (!string.IsNullOrEmpty(modelName))
+                    Function.Call(Hash.SET_PED_RANDOM_COMPONENT_VARIATION, p.Handle, 0);
+                else
+                {
+                    Function.Call(Hash.SET_PED_DEFAULT_COMPONENT_VARIATION, p.Handle);
+                    if (fallbackHash == CurrentOutfit.Model && string.IsNullOrEmpty(CurrentOutfit.ModelName))
+                        ApplyComponentsToPed(p, CurrentOutfit);
+                }
                 PoliceData.SetAsScriptedOfficer(p);
                 p.Armor = 100;
                 p.BlockPermanentEvents = true;
@@ -215,7 +313,7 @@ namespace BlueLineLSPDFR
         {
             return new OutfitPreset
             {
-                Name = s.Name, Model = s.Model, IsFreemode = s.IsFreemode,
+                Name = s.Name, ModelName = s.ModelName, Model = s.Model, IsFreemode = s.IsFreemode,
                 HeadDraw = s.HeadDraw, HeadTex = s.HeadTex,
                 HairDraw = s.HairDraw, HairTex = s.HairTex,
                 TopDraw = s.TopDraw, TopTex = s.TopTex,
@@ -230,14 +328,18 @@ namespace BlueLineLSPDFR
 
         public static NativeMenu BuildMenu(ObjectPool pool)
         {
-            NativeMenu menu = new NativeMenu("Wardrobe & Fleet", "Cop Gear & 4 Add-On Cars");
+            NativeMenu menu = new NativeMenu("Wardrobe & Fleet", "EUP Peds & 4 Add-On Cars");
             pool.Add(menu);
 
             string[] outfitNames = new string[OutfitPresets.Count];
             for (int i = 0; i < OutfitPresets.Count; i++) outfitNames[i] = OutfitPresets[i].Name;
-            NativeListItem<string> presetItem = new NativeListItem<string>("Officer Model", "LSPD, Female, Sheriff, SAHP, FIB, SWAT.", outfitNames);
+            NativeListItem<string> presetItem = new NativeListItem<string>("Officer Model", "All EUP Peds + Vanilla/TCO models.", outfitNames);
             presetItem.Activated += (s, e) => ApplyPresetToPlayer(OutfitPresets[presetItem.SelectedIndex]);
             menu.Add(presetItem);
+
+            NativeCheckboxItem eupAiToggle = new NativeCheckboxItem("AI Uses EUP Peds (euppeds)", "Backup, SWAT, EMS, Fire & Coroner wear EUP.", UseEupPedsForAi);
+            eupAiToggle.CheckboxChanged += (s, e) => UseEupPedsForAi = eupAiToggle.Checked;
+            menu.Add(eupAiToggle);
 
             AddCopGearCycler(menu, "Face / Head", () => CurrentOutfit.HeadDraw, v => CurrentOutfit.HeadDraw = v, () => CurrentOutfit.HeadTex, v => CurrentOutfit.HeadTex = v);
             AddCopGearCycler(menu, "Hair Style", () => CurrentOutfit.HairDraw, v => CurrentOutfit.HairDraw = v, () => CurrentOutfit.HairTex, v => CurrentOutfit.HairTex = v);
@@ -316,7 +418,7 @@ namespace BlueLineLSPDFR
         private static void AddCopGearCycler(NativeMenu menu, string label,
             Func<int> getDraw, Action<int> setDraw, Func<int> getTex, Action<int> setTex)
         {
-            NativeListItem<string> item = new NativeListItem<string>(label, "Cycle Total Cop Overhaul variations.",
+            NativeListItem<string> item = new NativeListItem<string>(label, "Cycle uniform variations.",
                 new string[] { "Next Style (+)", "Prev Style (-)", "Next Color/Patch" });
             item.Activated += (s, e) =>
             {
