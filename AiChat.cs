@@ -20,6 +20,17 @@ namespace BlueLineLSPDFR
         private const ulong HASH_GET_KEYBOARD_RESULT = 0x8362B09B91893647;
         private const ulong HASH_TASK_TURN_PED_TO_FACE_ENTITY = 0x5AD23D40115353AC;
 
+        // Native HUD card drawing (immune to GTA's 99-char subtitle drop & Subtitles OFF setting)
+        private const ulong HASH_DRAW_RECT = 0x3A618A217E5154F0;
+        private const ulong HASH_SET_TEXT_FONT = 0x66E0276CC5F6B9DA;
+        private const ulong HASH_SET_TEXT_SCALE = 0x07C837F9A01C34C9;
+        private const ulong HASH_SET_TEXT_COLOUR = 0xBE6B23FFA53FB442;
+        private const ulong HASH_SET_TEXT_OUTLINE = 0x2513DFB0FB8400FE;
+        private const ulong HASH_SET_TEXT_CENTRE = 0xC02F4DBFB51D988B;
+        private const ulong HASH_BEGIN_DISPLAY_TEXT = 0x25FBB336DF1804CB;
+        private const ulong HASH_ADD_TEXT_COMP = 0x6C188BE134E074AA;
+        private const ulong HASH_END_DISPLAY_TEXT = 0xCD015E5BB0D96A57;
+
         private const string DEFAULT_MODEL = "gemini-3.5-flash-lite";
         private const string FALLBACK_MODEL = "gemini-3.1-flash-lite";
 
@@ -43,8 +54,18 @@ namespace BlueLineLSPDFR
         private static string _pendingError = null;
         private static bool _pendingIsTest = false;
 
+        // Live LSPatrol-style dialogue card state
+        private static string _cardLineOfficer = "";
+        private static string _cardLineSubjectA = "";
+        private static string _cardLineSubjectB = "";
+        private static string _cardSubjectLabel = "";
+        private static int _cardHideAtMs = 0;
+
         private static readonly Dictionary<int, List<string>> _history = new Dictionary<int, List<string>>();
         private static string _cachedKey = null;
+
+        public static Action OpenStopMenuAction = null;
+        public static Action OpenSuspectMenuAction = null;
 
         private static string LoadApiKey()
         {
@@ -66,7 +87,70 @@ namespace BlueLineLSPDFR
             return null;
         }
 
-        private static Ped FindTargetPed()
+        private static void ShowDialogueCard(string officerLine, string subjectName, string subjectColor, string subjectText, int durationMs)
+        {
+            _cardLineOfficer = ClampLine("~b~Officer:~w~ " + (officerLine ?? ""), 92);
+            _cardSubjectLabel = subjectColor + subjectName + ":~w~ ";
+            string body = (subjectText ?? "").Replace("\r", " ").Replace("\n", " ").Trim();
+            while (body.Contains("  ")) body = body.Replace("  ", " ");
+
+            int maxFirst = Math.Max(20, 82 - subjectName.Length);
+            if (body.Length <= maxFirst)
+            {
+                _cardLineSubjectA = _cardSubjectLabel + body;
+                _cardLineSubjectB = "";
+            }
+            else
+            {
+                int cut = body.LastIndexOf(' ', Math.Min(maxFirst, body.Length - 1));
+                if (cut < 15) cut = maxFirst;
+                _cardLineSubjectA = _cardSubjectLabel + body.Substring(0, cut).Trim();
+                string rest = body.Substring(cut).Trim();
+                _cardLineSubjectB = ClampLine("~w~" + rest, 90);
+            }
+            _cardHideAtMs = Game.GameTime + durationMs;
+        }
+
+        private static string ClampLine(string s, int maxLen)
+        {
+            if (string.IsNullOrEmpty(s)) return "";
+            if (s.Length <= maxLen) return s;
+            return s.Substring(0, maxLen - 3) + "...";
+        }
+
+        private static void DrawTextLine(string text, float x, float y, float scale)
+        {
+            if (string.IsNullOrEmpty(text)) return;
+            Function.Call((Hash)HASH_SET_TEXT_FONT, 0);
+            Function.Call((Hash)HASH_SET_TEXT_SCALE, 0.0f, scale);
+            Function.Call((Hash)HASH_SET_TEXT_COLOUR, 255, 255, 255, 255);
+            Function.Call((Hash)HASH_SET_TEXT_CENTRE, false);
+            Function.Call((Hash)HASH_SET_TEXT_OUTLINE);
+            Function.Call((Hash)HASH_BEGIN_DISPLAY_TEXT, "STRING");
+            Function.Call((Hash)HASH_ADD_TEXT_COMP, text);
+            Function.Call((Hash)HASH_END_DISPLAY_TEXT, x, y);
+        }
+
+        public static void DrawDialogueHud()
+        {
+            if (_cardHideAtMs <= 0 || Game.GameTime >= _cardHideAtMs) return;
+
+            bool hasSecondLine = !string.IsNullOrEmpty(_cardLineSubjectB);
+            float h = hasSecondLine ? 0.125f : 0.095f;
+            float centerY = 0.855f;
+            float topY = centerY - (h * 0.5f);
+
+            // Dark translucent BlueLine card + blue left accent bar
+            Function.Call((Hash)HASH_DRAW_RECT, 0.50f, centerY, 0.56f, h, 10, 15, 26, 225);
+            Function.Call((Hash)HASH_DRAW_RECT, 0.222f, centerY, 0.0045f, h, 59, 130, 246, 255);
+
+            DrawTextLine(_cardLineOfficer, 0.232f, topY + 0.012f, 0.35f);
+            DrawTextLine(_cardLineSubjectA, 0.232f, topY + 0.047f, 0.37f);
+            if (hasSecondLine)
+                DrawTextLine(_cardLineSubjectB, 0.232f, topY + 0.079f, 0.37f);
+        }
+
+        public static Ped FindTargetPed()
         {
             Ped me = Game.Player.Character;
 
@@ -81,14 +165,14 @@ namespace BlueLineLSPDFR
 
             // 2) Keep talking to the same ped if still right next to them
             if (_lastSpokenPed != null && _lastSpokenPed.Exists() && !_lastSpokenPed.IsDead
-                && _lastSpokenPed.Position.DistanceTo(me.Position) < 10f)
+                && _lastSpokenPed.Position.DistanceTo(me.Position) < 8f)
             {
                 return _lastSpokenPed;
             }
 
             // 3) Active callout suspect or witness if nearby
             Ped best = null;
-            float bestDist = 14f;
+            float bestDist = 12f;
             foreach (Ped s in Callouts.CallSuspects)
             {
                 if (s == null || !s.Exists() || s.IsDead) continue;
@@ -104,7 +188,8 @@ namespace BlueLineLSPDFR
             if (best != null) return best;
 
             // 4) Nearest civilian
-            foreach (Ped p in World.GetNearbyPeds(me.Position, 10f))
+            bestDist = 6.5f;
+            foreach (Ped p in World.GetNearbyPeds(me.Position, 6.5f))
             {
                 if (p == null || !p.Exists() || p == me || p.IsDead) continue;
                 if (PartnerAndBackup.PartnerPed != null && p == PartnerAndBackup.PartnerPed) continue;
@@ -145,7 +230,7 @@ namespace BlueLineLSPDFR
             StringBuilder sb = new StringBuilder();
             sb.Append("You are roleplaying as a real person talking to a police officer in Los Santos / Blaine County (GTA V). ");
             sb.Append("Directly answer the officer's LATEST question first — never ignore what they asked. ");
-            sb.Append("Reply in 1 or 2 short natural spoken sentences (max 30 words). Plain text only, no quotes, no markdown. ");
+            sb.Append("Reply in 1 or 2 short natural spoken sentences (max 28 words). Plain text only, no quotes, no markdown. ");
             sb.Append("Your character: Name=").Append(rec.FullName)
               .Append(", Gender=").Append(rec.Gender)
               .Append(", DOB=").Append(rec.DOB)
@@ -198,7 +283,6 @@ namespace BlueLineLSPDFR
             }
             _activeKeyboardPed = target;
             _keyboardOpen = true;
-            // On iPad, tap the Dictation microphone icon on the keyboard to speak your question!
             Function.Call((Hash)HASH_DISPLAY_KEYBOARD, 1, "FMMC_KEY_TIP8", "", "", "", "", "", 120);
         }
 
@@ -208,7 +292,7 @@ namespace BlueLineLSPDFR
             string key = LoadApiKey();
             if (string.IsNullOrEmpty(key))
             {
-                PoliceData.Notify("~r~[AI Chat]~w~ Missing gemini_key.txt in scripts/BlueLineLSPDFR/");
+                PoliceData.Notify("~r~[AI Chat]~w~ Missing gemini_key.txt in scripts/");
                 return;
             }
             lock (_lock)
@@ -217,7 +301,7 @@ namespace BlueLineLSPDFR
                 _requestInFlight = true;
                 _pendingIsTest = true;
             }
-            PoliceData.Notify("~b~[AI Chat]~w~ Testing Gemini HTTPS connection...");
+            ShowDialogueCard("Radio check...", "Gemini AI", "~b~", "Testing connection...", 8000);
 
             ThreadPool.QueueUserWorkItem(_ =>
             {
@@ -228,7 +312,7 @@ namespace BlueLineLSPDFR
                 lock (_lock)
                 {
                     _pendingReplyPed = null;
-                    _pendingQuestion = null;
+                    _pendingQuestion = "Radio check";
                     _pendingReplyText = reply;
                     _pendingError = err;
                     _requestInFlight = false;
@@ -264,7 +348,7 @@ namespace BlueLineLSPDFR
             PedRecord rec = PoliceData.GetOrCreatePedRecord(target);
             PoliceData.LastInspectedPed = rec;
 
-            // CRITICAL: NEVER call TASK_TURN_PED_TO_FACE_ENTITY on a ped inside a car (that forces them to exit!)
+            // NEVER call TASK_TURN_PED_TO_FACE_ENTITY on a ped inside a vehicle (it forces them to exit!)
             if (target.IsInVehicle())
             {
                 target.BlockPermanentEvents = true;
@@ -289,8 +373,7 @@ namespace BlueLineLSPDFR
             string sysPrompt = BuildSystemPrompt(target, rec, officerLine);
             string conversation = string.Join("\n", hist.ToArray());
 
-            // LSPatrol-style live dialogue subtitle while waiting for reply
-            PoliceData.Subtitle("~b~Officer:~w~ " + officerLine + "~n~~c~" + rec.FullName + ": ...~w~", 5000);
+            ShowDialogueCard(officerLine, rec.FullName, "~y~", "Thinking...", 10000);
 
             ThreadPool.QueueUserWorkItem(_ =>
             {
@@ -352,6 +435,7 @@ namespace BlueLineLSPDFR
 
             if (err != null)
             {
+                ShowDialogueCard(question ?? "", "AI Error", "~r~", err, 9000);
                 PoliceData.Notify("~r~[AI Error]~w~ " + err);
                 return;
             }
@@ -360,6 +444,7 @@ namespace BlueLineLSPDFR
             if (isTest)
             {
                 PoliceData.PlayRadioAck();
+                ShowDialogueCard("Radio check", "Gemini AI", "~g~", StripTags(reply), 6000);
                 PoliceData.Notify("~g~[AI Chat]~w~ Connected! Gemini replied: " + StripTags(reply));
                 return;
             }
@@ -379,9 +464,8 @@ namespace BlueLineLSPDFR
             PedRecord rec = PoliceData.GetOrCreatePedRecord(target);
             string color = mood == "ANGRY" ? "~r~" : (mood == "SCARED" || mood == "NERVOUS" ? "~y~" : "~g~");
 
-            // LSPatrol-style TWO-LINE written dialogue subtitle (keeps both question + answer visible!)
-            string qText = string.IsNullOrEmpty(question) ? "" : ("~b~Officer:~w~ " + question + "~n~");
-            PoliceData.Subtitle(qText + color + rec.FullName + ":~w~ " + clean, 10000);
+            // LSPatrol-style persistent on-screen dialogue card (11 seconds!)
+            ShowDialogueCard(question ?? "", rec.FullName, color, clean, 11000);
 
             PlayMoodVoice(target, mood);
 
@@ -394,7 +478,6 @@ namespace BlueLineLSPDFR
                 UiRenderer.ShowDocuments(rec, vrec, 10000);
             }
 
-            // Guard against random over-reactions on polite greetings / ID checks
             if (!string.IsNullOrEmpty(question) && IsSimpleGreetingOrIdCheck(question) && !rec.WillFleeOrFight)
                 action = "NONE";
 
@@ -425,7 +508,6 @@ namespace BlueLineLSPDFR
             }
             else if (action == "SURRENDER")
             {
-                // Only put hands up if standing — never pull a calm driver out of their car!
                 if (!target.IsInVehicle())
                 {
                     target.BlockPermanentEvents = true;
@@ -517,7 +599,7 @@ namespace BlueLineLSPDFR
                         using (StreamReader sr = new StreamReader(wex.Response.GetResponseStream()))
                         {
                             string errBody = sr.ReadToEnd();
-                            if (errBody.Length > 120) errBody = errBody.Substring(0, 120);
+                            if (errBody.Length > 100) errBody = errBody.Substring(0, 100);
                             detail = ((int)((HttpWebResponse)wex.Response).StatusCode) + ": " + errBody;
                         }
                 }
@@ -616,10 +698,6 @@ namespace BlueLineLSPDFR
             NativeMenu menu = new NativeMenu("AI RP Chat", "Live Gemini Dialogue");
             pool.Add(menu);
 
-            NativeItem testBtn = new NativeItem("~b~Test AI Connection", "Verifies BlackPort HTTPS & API key.");
-            testBtn.Activated += (s, e) => TestConnection();
-            menu.Add(testBtn);
-
             NativeItem typeBtn = new NativeItem("~g~Custom Question (Mic/Keys)", "Tap iPad keyboard mic icon to talk.");
             typeBtn.Activated += (s, e) => { menu.Visible = false; StartCustomKeyboardQuestion(); };
             menu.Add(typeBtn);
@@ -649,11 +727,24 @@ namespace BlueLineLSPDFR
                 menu.Add(qi);
             }
 
+            NativeItem suspectShortcut = new NativeItem("~y~→ Cuff / Search / Arrest", "Open Suspect & Evidence actions.");
+            suspectShortcut.Activated += (s, e) => { menu.Visible = false; if (OpenSuspectMenuAction != null) OpenSuspectMenuAction(); };
+            menu.Add(suspectShortcut);
+
+            NativeItem stopShortcut = new NativeItem("~b~→ Traffic Stop Actions", "DUI test, Felony Stop, Search, Clear.");
+            stopShortcut.Activated += (s, e) => { menu.Visible = false; if (OpenStopMenuAction != null) OpenStopMenuAction(); };
+            menu.Add(stopShortcut);
+
+            NativeItem testBtn = new NativeItem("Test AI Connection", "Verifies BlackPort HTTPS & API key.");
+            testBtn.Activated += (s, e) => TestConnection();
+            menu.Add(testBtn);
+
             NativeItem clearMem = new NativeItem("Reset Conversation", "Switch ped / clear AI memory.");
             clearMem.Activated += (s, e) =>
             {
                 _history.Clear();
                 _lastSpokenPed = null;
+                _cardHideAtMs = 0;
                 PoliceData.Notify("~y~[AI Chat]~w~ Cleared conversation memory.");
             };
             menu.Add(clearMem);
