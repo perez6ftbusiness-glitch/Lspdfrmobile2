@@ -32,7 +32,6 @@ namespace BlueLineLSPDFR
     public static class Callouts
     {
         public static bool AutoCalloutsEnabled = true;
-        // 0 = Realistic (90-180s), 1 = Busy (45-90s), 2 = Slow (180-300s), 3 = Manual Only
         public static int IntervalPreset = 0;
 
         public static CalloutType ActiveType = CalloutType.None;
@@ -51,11 +50,10 @@ namespace BlueLineLSPDFR
         private static readonly List<Blip> _suspectBlips = new List<Blip>();
         private static readonly List<Blip> _witnessBlips = new List<Blip>();
 
-        // RP state for current callout
         private static PedMood _suspectMood = PedMood.Nervous;
         private static int _suspectTalkStage = 0;
         private static int _witnessTalkStage = 0;
-        private static int _outcomeRoll = 0; // 0..99 randomizes every callout differently!
+        private static int _outcomeRoll = 0;
         private static bool _calloutEscalated = false;
         private static bool _welfareIsDoa = false;
         private static bool _welfareIsMedical = false;
@@ -133,6 +131,17 @@ namespace BlueLineLSPDFR
             return best;
         }
 
+        private static void PlayCode4Radio()
+        {
+            AiChat.PlayRadioExchange(
+                "callout_code4",
+                "Dispatch, Sam forty-four, scene is Code Four, back available.",
+                "Copy Sam forty-four, showing you Code Four.",
+                "Dispatch, SAM-44, scene is Code 4.",
+                "Copy SAM-44, showing you Code 4.",
+                true);
+        }
+
         public static void TickSlow()
         {
             if (!PoliceData.OnDuty) return;
@@ -177,11 +186,11 @@ namespace BlueLineLSPDFR
                         if (p != null && p.Exists() && !p.IsDead && !SuspectAndEvidence.IsCuffed(p))
                             aliveFree++;
                     }
-                    // Auto-complete combat/pursuit/hostile callouts once all suspects are cuffed or down
                     if (CallSuspects.Count > 0 && aliveFree == 0 && ActiveType != CalloutType.WelfareCheck)
                     {
                         PoliceData.PlayRadioAck();
                         PoliceData.Notify("~g~[CODE 4]~w~ Callout '" + CallTitle + "' resolved!");
+                        PlayCode4Radio();
                         EndCallout(false);
                     }
                 }
@@ -224,6 +233,7 @@ namespace BlueLineLSPDFR
             CallIncidentId = string.Format("INC-{0:D4}", PoliceData.Rng.Next(1000, 9999));
 
             string locLabel = PoliceData.GetFullLocationLabel(street);
+            string streetOnly = PoliceData.GetStreetName(street);
             int distM = (int)player.Position.DistanceTo(street);
 
             if (type == CalloutType.ArmedRobbery)
@@ -241,7 +251,7 @@ namespace BlueLineLSPDFR
             else if (type == CalloutType.ShotsFired)
             {
                 CallTenCode = "10-71"; CallPriority = 3;
-                CallTitle = "Shots Fired / Officer Requested";
+                CallTitle = "Shots Fired";
                 CallDetails = "Rifle shots fired, 1 civilian reported down. Code 3 + EMS requested.";
             }
             else if (type == CalloutType.NarcoticsDeal)
@@ -253,7 +263,7 @@ namespace BlueLineLSPDFR
             else if (type == CalloutType.DrunkDriver)
             {
                 CallTenCode = "10-55"; CallPriority = 2;
-                CallTitle = "Reckless / Intoxicated Driver";
+                CallTitle = "Intoxicated Driver";
                 CallDetails = "Swerving vehicle nearly struck pedestrians. Conduct stop & DUI test.";
             }
             else if (type == CalloutType.StolenArmoredTruck)
@@ -271,43 +281,43 @@ namespace BlueLineLSPDFR
             else if (type == CalloutType.PorchPirate)
             {
                 CallTenCode = "484"; CallPriority = 2;
-                CallTitle = "Porch Pirate / Package Theft";
+                CallTitle = "Package Theft";
                 CallDetails = "Homeowner saw subject steal a delivery box. Speak with caller & suspect.";
             }
             else if (type == CalloutType.SovereignCitizen)
             {
                 CallTenCode = "10-15"; CallPriority = 2;
-                CallTitle = "Uncooperative / Sovereign Citizen";
+                CallTitle = "Uncooperative Driver";
                 CallDetails = "Driver refusing to ID or exit parked car. Claims to be 'traveling'.";
             }
             else if (type == CalloutType.WelfareCheck)
             {
                 CallTenCode = "10-56"; CallPriority = 2;
-                CallTitle = "Welfare Check (Unresponsive)";
+                CallTitle = "Welfare Check";
                 CallDetails = "Neighbor reports person slumped near curb. Check pulse — EMS/Coroner ready.";
             }
             else if (type == CalloutType.Shoplifting)
             {
                 CallTenCode = "459.5"; CallPriority = 2;
-                CallTitle = "Shoplifting / Retail Theft";
+                CallTitle = "Shoplifting";
                 CallDetails = "Store clerk reports suspect walked out with unpaid merchandise.";
             }
             else if (type == CalloutType.SuspiciousPerson)
             {
                 CallTenCode = "10-37"; CallPriority = 2;
-                CallTitle = "Suspicious Person / Loitering";
+                CallTitle = "Suspicious Person";
                 CallDetails = "Caller says individual is peeking into cars. Make contact & verify ID.";
             }
             else if (type == CalloutType.PersonWithWeapon)
             {
                 CallTenCode = "PC 417"; CallPriority = 3;
-                CallTitle = "Person With a Knife / Weapon";
+                CallTitle = "Person With a Knife";
                 CallDetails = "Subject brandishing a knife and shouting. Attempt de-escalation or arrest.";
             }
             else
             {
                 CallTenCode = "20002"; CallPriority = 2;
-                CallTitle = "Hit & Run Investigation";
+                CallTitle = "Hit and Run";
                 CallDetails = "Victim's car struck; witness saw fleeing driver nearby. Question witness first.";
             }
 
@@ -320,6 +330,15 @@ namespace BlueLineLSPDFR
 
             PoliceData.Notify(string.Format("~r~[{0} / CODE {1}]~w~ {2}\n~b~{3}~w~ ({4}m)",
                 CallTenCode, CallPriority, CallTitle, locLabel, distM));
+
+            string codeWords = CallPriority == 3 ? "Code Three" : "Code Two";
+            AiChat.PlayDispatchOnly(
+                "callout_offer",
+                "Attention Sam forty-four, we have a " + CallTitle + " near " + streetOnly + ". Respond " + codeWords + ".",
+                "911 Dispatch (" + CallTenCode + ")",
+                CallTitle + " near " + streetOnly + " (" + codeWords + ").",
+                false);
+
             _nextAutoCallTime = Game.GameTime + ComputeNextDelayMs();
         }
 
@@ -345,12 +364,23 @@ namespace BlueLineLSPDFR
             CallBlip.Name = CallTenCode + " " + CallTitle;
             Function.Call(Hash.SET_BLIP_ROUTE, CallBlip.Handle, true);
 
-            // Auto-send Code 2 backup for new high-risk RP calls
             if (ActiveType == CalloutType.PersonWithWeapon || ActiveType == CalloutType.SovereignCitizen)
-                PartnerAndBackup.DispatchService(ServiceRole.LocalPatrol, 2);
+            {
+                bool prevSup = AiChat.SuppressRadio;
+                AiChat.SuppressRadio = true;
+                try { PartnerAndBackup.DispatchService(ServiceRole.LocalPatrol, 2); }
+                finally { AiChat.SuppressRadio = prevSup; }
+            }
 
             PoliceData.PlayRadioAck();
             PoliceData.Notify("~b~[DISPATCH]~w~ Copy " + PoliceData.Callsign + ", en route to " + CallTenCode + " " + CallTitle + ".");
+            AiChat.PlayRadioExchange(
+                "callout_accept_" + ActiveType.ToString().ToLowerInvariant(),
+                "Dispatch, Sam forty-four, copy that, I'm en route to the " + CallTitle + ".",
+                "Copy Sam forty-four, showing you en route.",
+                "Dispatch, SAM-44 en route to " + CallTitle + ".",
+                "Copy SAM-44, showing you en route.",
+                true);
         }
 
         private static Ped SpawnWitness(Vector3 pos, string story)
@@ -383,7 +413,6 @@ namespace BlueLineLSPDFR
             _witnessTalkStage = 0;
             _calloutEscalated = false;
 
-            // Default fallback dialogue
             _witnessStory = "Officer, I'm the one who called it in. They're right over there — be careful.";
             _suspectIntroLine = "Whoa, hey Officer. What's going on? Did I do something?";
             _suspectFollowLine = "I'm just trying to get home, man. No trouble.";
@@ -479,7 +508,7 @@ namespace BlueLineLSPDFR
                 }
                 SpawnWitness(CallLocation + new Vector3(-5f, 3f, 0f),
                     "That guy's been handing little baggies to cars for 20 minutes straight.");
-                PoliceData.Notify("~y~[11-350]~w~ On scene! Use ~b~Dispatch Callouts~w~ menu to Question or Confront.");
+                PoliceData.Notify("~y~[11-350]~w~ On scene! Tap ~b~Use (E)~w~ to talk with AI or use Dispatch Callouts.");
             }
             else if (ActiveType == CalloutType.DomesticDisturbance)
             {
@@ -550,7 +579,7 @@ namespace BlueLineLSPDFR
                         AddSuspectBlip(drv); CallSuspects.Add(drv);
                     }
                 }
-                PoliceData.Notify("~y~[10-15]~w~ Sovereign citizen in parked car! Use ~b~Question / De-escalate / Confront~w~.");
+                PoliceData.Notify("~y~[10-15]~w~ Sovereign citizen in parked car! Walk up & tap ~b~Use (E)~w~.");
             }
             else if (ActiveType == CalloutType.WelfareCheck)
             {
@@ -688,7 +717,6 @@ namespace BlueLineLSPDFR
             string line = _suspectTalkStage == 1 ? _suspectIntroLine : _suspectFollowLine;
             PoliceData.Subtitle("~y~" + rec.FullName + " (" + _suspectMood + "):~w~ \"" + line + "\"", 6000);
 
-            // Chance a nervous/hostile suspect panics on second question
             if (!_calloutEscalated && _suspectTalkStage >= 2 && _suspectMood == PedMood.Hostile && _outcomeRoll >= 70)
                 EscalateCalloutSuspect(s, rec);
         }
@@ -909,7 +937,12 @@ namespace BlueLineLSPDFR
             menu.Add(pickCall);
 
             NativeItem cancelCall = new NativeItem("Code 4 / Close Callout", "Clear callout & remove GPS route.");
-            cancelCall.Activated += (s, e) => { EndCallout(false); PoliceData.Notify("~g~Callout cleared (Code 4)."); };
+            cancelCall.Activated += (s, e) =>
+            {
+                if (ActiveType != CalloutType.None) PlayCode4Radio();
+                EndCallout(false);
+                PoliceData.Notify("~g~Callout cleared (Code 4).");
+            };
             menu.Add(cancelCall);
 
             return menu;
