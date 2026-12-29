@@ -18,11 +18,58 @@ namespace BlueLineLSPDFR
         [DllImport("winmm.dll", CharSet = CharSet.Auto, SetLastError = true)]
         private static extern bool PlaySound(string pszSound, IntPtr hmod, uint fdwSound);
 
+        [DllImport("winmm.dll", EntryPoint = "PlaySoundA", SetLastError = true)]
+        private static extern bool PlaySoundBytes(byte[] data, IntPtr hmod, uint fdwSound);
+
         [DllImport("winmm.dll", CharSet = CharSet.Auto)]
         private static extern int mciSendString(string command, StringBuilder buffer, int bufferSize, IntPtr hwndCallback);
 
+        [DllImport("winmm.dll")]
+        private static extern int waveOutGetNumDevs();
+
+        [DllImport("winmm.dll")]
+        private static extern int waveOutOpen(out IntPtr hWaveOut, int uDeviceID, ref WAVEFORMATEX lpFormat, IntPtr dwCallback, IntPtr dwInstance, uint dwFlags);
+
+        [DllImport("winmm.dll")]
+        private static extern int waveOutPrepareHeader(IntPtr hWaveOut, IntPtr lpWaveOutHdr, int uSize);
+
+        [DllImport("winmm.dll")]
+        private static extern int waveOutWrite(IntPtr hWaveOut, IntPtr lpWaveOutHdr, int uSize);
+
+        [DllImport("winmm.dll")]
+        private static extern int waveOutUnprepareHeader(IntPtr hWaveOut, IntPtr lpWaveOutHdr, int uSize);
+
+        [DllImport("winmm.dll")]
+        private static extern int waveOutClose(IntPtr hWaveOut);
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct WAVEFORMATEX
+        {
+            public ushort wFormatTag;
+            public ushort nChannels;
+            public uint nSamplesPerSec;
+            public uint nAvgBytesPerSec;
+            public ushort nBlockAlign;
+            public ushort wBitsPerSample;
+            public ushort cbSize;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct WAVEHDR
+        {
+            public IntPtr lpData;
+            public uint dwBufferLength;
+            public uint dwBytesRecorded;
+            public IntPtr dwUser;
+            public uint dwFlags;
+            public uint dwLoops;
+            public IntPtr lpNext;
+            public IntPtr reserved;
+        }
+
         private const uint SND_ASYNC = 0x0001;
         private const uint SND_NODEFAULT = 0x0002;
+        private const uint SND_MEMORY = 0x0004;
         private const uint SND_FILENAME = 0x00020000;
 
         private const ulong HASH_PLAY_AMBIENT_SPEECH = 0x8E04FEDD28D42462;
@@ -69,6 +116,8 @@ namespace BlueLineLSPDFR
         private static string _pendingWavPath = null;
         private static string _pendingWavLabel = null;
         private static string _pendingWavError = null;
+        private static GCHandle _pinnedMemHandle;
+        private static bool _hasPinnedMem = false;
 
         private static string _cardLineOfficer = "";
         private static string _cardLineSubjectA = "";
@@ -194,7 +243,7 @@ namespace BlueLineLSPDFR
 
             string cacheFile = Path.Combine(GetCacheDir(), "test_1041_dispatch.wav");
             string spoken = "Copy Sam forty-four, showing you ten forty-one, in service.";
-            ShowDialogueCard("Dispatch, show me SAM-44 10-41.", "Dispatch Radio", "~b~", "Generating voice test...", 9000);
+            ShowDialogueCard("Dispatch, show me SAM-44 10-41.", "Dispatch Radio", "~b~", "Testing audio output...", 9000);
 
             ThreadPool.QueueUserWorkItem(_ =>
             {
@@ -222,38 +271,101 @@ namespace BlueLineLSPDFR
         private static void TryPlayWavFile(string fullPath)
         {
             string abs = Path.GetFullPath(fullPath);
-            string status = "";
-            try
-            {
-                bool ok = PlaySound(abs, IntPtr.Zero, SND_FILENAME | SND_ASYNC | SND_NODEFAULT);
-                if (ok)
-                {
-                    PoliceData.Notify("~g~[Radio Voice]~w~ Played via winmm! Did you hear Dispatch?");
-                    return;
-                }
-                status = "PlaySound false (err=" + Marshal.GetLastWin32Error() + ")";
-            }
-            catch (Exception ex)
-            {
-                status = "PlaySound err: " + ex.Message;
-            }
+            byte[] wavBytes;
+            try { wavBytes = File.ReadAllBytes(abs); }
+            catch (Exception ex) { PoliceData.Notify("~r~[Audio]~w~ Read err: " + ex.Message); return; }
 
+            // 1) Check waveOut device count & MCI real status
+            int devs = -1;
+            try { devs = waveOutGetNumDevs(); } catch { devs = -2; }
+
+            StringBuilder mciBuf = new StringBuilder(64);
+            string mciLen = "err";
             try
             {
                 mciSendString("close blradio", null, 0, IntPtr.Zero);
-                int openRes = mciSendString("open \"" + abs + "\" type waveaudio alias blradio", null, 0, IntPtr.Zero);
-                int playRes = openRes == 0 ? mciSendString("play blradio", null, 0, IntPtr.Zero) : openRes;
-                if (playRes == 0)
+                int r1 = mciSendString("open \"" + abs + "\" type waveaudio alias blradio", null, 0, IntPtr.Zero);
+                int r2 = mciSendString("status blradio length", mciBuf, 64, IntPtr.Zero);
+                mciLen = r1 + "/" + r2 + "/'" + mciBuf.ToString() + "'";
+                mciSendString("close blradio", null, 0, IntPtr.Zero);
+            }
+            catch { }
+
+            // 2) Try PlaySound from RAM (SND_MEMORY)
+            bool memOk = false;
+            int memErr = 0;
+            try
+            {
+                PlaySoundBytes(null, IntPtr.Zero, 0);
+                if (_hasPinnedMem) { _pinnedMemHandle.Free(); _hasPinnedMem = false; }
+                _pinnedMemHandle = GCHandle.Alloc(wavBytes, GCHandleType.Pinned);
+                _hasPinnedMem = true;
+                memOk = PlaySoundBytes(wavBytes, IntPtr.Zero, SND_MEMORY | SND_ASYNC | SND_NODEFAULT);
+                memErr = Marshal.GetLastWin32Error();
+                if (memOk)
                 {
-                    PoliceData.Notify("~g~[Radio Voice]~w~ Played via MCI! Did you hear Dispatch?");
+                    PoliceData.Notify("~g~[Audio]~w~ SND_MEMORY=true! devs=" + devs + " mci=" + mciLen);
                     return;
                 }
-                PoliceData.Notify("~r~[Radio Voice]~w~ Blocked: " + status + " | mci=" + playRes);
             }
-            catch (Exception ex)
+            catch (Exception ex) { memErr = -99; PoliceData.Notify("~y~SND_MEMORY exc: " + ex.Message); }
+
+            // 3) Try direct low-level waveOutOpen + waveOutWrite (using raw PCM after 44-byte WAV header)
+            int woOpen = -1;
+            int woWrite = -1;
+            try
             {
-                PoliceData.Notify("~r~[Radio Voice]~w~ Playback blocked: " + status + " | " + ex.Message);
+                if (wavBytes.Length > 44)
+                {
+                    byte[] pcm = new byte[wavBytes.Length - 44];
+                    Buffer.BlockCopy(wavBytes, 44, pcm, 0, pcm.Length);
+
+                    WAVEFORMATEX fmt = new WAVEFORMATEX
+                    {
+                        wFormatTag = 1,
+                        nChannels = 1,
+                        nSamplesPerSec = 24000,
+                        nAvgBytesPerSec = 48000,
+                        nBlockAlign = 2,
+                        wBitsPerSample = 16,
+                        cbSize = 0
+                    };
+
+                    IntPtr hWo;
+                    woOpen = waveOutOpen(out hWo, -1, ref fmt, IntPtr.Zero, IntPtr.Zero, 0);
+                    if (woOpen == 0 && hWo != IntPtr.Zero)
+                    {
+                        GCHandle pcmPin = GCHandle.Alloc(pcm, GCHandleType.Pinned);
+                        WAVEHDR hdr = new WAVEHDR
+                        {
+                            lpData = pcmPin.AddrOfPinnedObject(),
+                            dwBufferLength = (uint)pcm.Length,
+                            dwFlags = 0,
+                            dwLoops = 0
+                        };
+                        IntPtr pHdr = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(WAVEHDR)));
+                        Marshal.StructureToPtr(hdr, pHdr, false);
+
+                        int prep = waveOutPrepareHeader(hWo, pHdr, Marshal.SizeOf(typeof(WAVEHDR)));
+                        woWrite = prep == 0 ? waveOutWrite(hWo, pHdr, Marshal.SizeOf(typeof(WAVEHDR))) : prep;
+
+                        // Clean up asynchronously after playback duration
+                        int ms = Math.Max(1500, (pcm.Length / 48) + 800);
+                        ThreadPool.QueueUserWorkItem(_ =>
+                        {
+                            Thread.Sleep(ms);
+                            try { waveOutUnprepareHeader(hWo, pHdr, Marshal.SizeOf(typeof(WAVEHDR))); } catch { }
+                            try { waveOutClose(hWo); } catch { }
+                            try { Marshal.FreeHGlobal(pHdr); } catch { }
+                            try { pcmPin.Free(); } catch { }
+                        });
+                    }
+                }
             }
+            catch (Exception ex) { woOpen = -99; PoliceData.Notify("~y~waveOut exc: " + ex.Message); }
+
+            PoliceData.Notify(string.Format("~b~[Audio Debug]~w~ devs={0} mem={1}({2}) mci={3} wo={4}/{5}",
+                devs, memOk, memErr, mciLen, woOpen, woWrite));
         }
 
         public static Ped FindTargetPed()
