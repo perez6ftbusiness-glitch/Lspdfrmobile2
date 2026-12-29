@@ -48,7 +48,7 @@ namespace BlueLineLSPDFR
 
             DutyAndTrunk.InitializeBlips();
 
-            _mainMenu = new NativeMenu("BLUELINE PATROL", PoliceData.Callsign + " | iPad Portable");
+            _mainMenu = new NativeMenu("BLUELINE PATROL", PoliceData.Callsign + "  •  Dispatch Terminal");
             _dutyMenu = DutyAndTrunk.BuildMenu(_pool);
             _wardrobeMenu = AppearanceAndFleet.BuildMenu(_pool);
             _stopMenu = TrafficStopAndALPR.BuildMenu(_pool);
@@ -71,41 +71,63 @@ namespace BlueLineLSPDFR
             _calloutMenu.Parent = _mainMenu;
             _aiChatMenu.Parent = _mainMenu;
 
-            StyleMenu(_mainMenu);
-            StyleMenu(_dutyMenu);
-            StyleMenu(DutyAndTrunk.ArmoryMenu);
-            StyleMenu(DutyAndTrunk.GarageMenu);
-            StyleMenu(DutyAndTrunk.BookingMenu);
-            StyleMenu(_wardrobeMenu);
-            StyleMenu(_stopMenu);
-            StyleMenu(_suspectMenu);
-            StyleMenu(_backupMenu);
-            StyleMenu(_calloutMenu);
-            StyleMenu(_aiChatMenu);
+            // Department color-coded banners & clean positioning away from iPad buttons
+            StyleMenu(_mainMenu, Color.FromArgb(245, 14, 22, 38));
+            StyleMenu(_dutyMenu, Color.FromArgb(245, 22, 62, 132));
+            StyleMenu(DutyAndTrunk.ArmoryMenu, Color.FromArgb(245, 128, 28, 32));
+            StyleMenu(DutyAndTrunk.GarageMenu, Color.FromArgb(245, 20, 96, 56));
+            StyleMenu(DutyAndTrunk.BookingMenu, Color.FromArgb(245, 132, 82, 14));
+            StyleMenu(_wardrobeMenu, Color.FromArgb(245, 38, 46, 64));
+            StyleMenu(_stopMenu, Color.FromArgb(245, 138, 86, 12));
+            StyleMenu(_suspectMenu, Color.FromArgb(245, 42, 52, 92));
+            StyleMenu(_backupMenu, Color.FromArgb(245, 142, 24, 34));
+            StyleMenu(_calloutMenu, Color.FromArgb(245, 14, 96, 108));
+            StyleMenu(_aiChatMenu, Color.FromArgb(245, 18, 102, 64));
 
-            LinkSubmenu("Duty & HQ", "10-41/42, Staff, Armory, Motor Pool & Cells", _dutyMenu);
-            LinkSubmenu("Wardrobe & Fleet", "EUP Lite Gear & 4 Add-On Cars", _wardrobeMenu);
-            LinkSubmenu("Traffic Stop", "F10 Lights/Siren, Stops, DUI & Photo ID", _stopMenu);
-            LinkSubmenu("Suspect & Evidence", "Cuff, Search, Red Medic Bag & Load Car", _suspectMenu);
-            LinkSubmenu("Backup & Units", "Partner, Code 3, SWAT, K9, Air-1, EMS, Tow", _backupMenu);
-            LinkSubmenu("Dispatch Callouts", "Accept, trigger or clear 911 callouts", _calloutMenu);
-            LinkSubmenu("AI RP Chat (Gemini)", "Live AI dialogue card & reactions", _aiChatMenu);
+            // --- QUICK PATROL CONTROLS RIGHT ON TOP MENU ---
+            NativeListItem<string> quickStatus = new NativeListItem<string>("~b~Status", "Switch Available, Busy, Unavailable, or Off Duty.",
+                new string[] { "10-41 Available", "10-6 Busy", "10-7 Unavail", "10-42 Off Duty" });
+            quickStatus.Activated += (s, e) =>
+            {
+                if (quickStatus.SelectedIndex == 0) DutyAndTrunk.SetDutyStatus(DutyStatus.Available);
+                else if (quickStatus.SelectedIndex == 1) DutyAndTrunk.SetDutyStatus(DutyStatus.Busy);
+                else if (quickStatus.SelectedIndex == 2) DutyAndTrunk.SetDutyStatus(DutyStatus.Unavailable);
+                else DutyAndTrunk.SetDutyStatus(DutyStatus.OffDuty);
+            };
+            _mainMenu.Add(quickStatus);
 
-            NativeItem mdtItem = new NativeItem("Vulcan MDT Tablet", "Dark-mode records, mugshots, report & docket.");
+            NativeItem quickBackup = new NativeItem("~r~Quick Code 3 Backup", "Immediately dispatches LSPD 2-Man Code 3.");
+            quickBackup.Activated += (s, e) =>
+            {
+                _mainMenu.Visible = false;
+                PartnerAndBackup.DispatchService(ServiceRole.LocalPatrol, 3);
+            };
+            _mainMenu.Add(quickBackup);
+
+            NativeItem mdtItem = new NativeItem("~g~Open Vulcan MDT Tablet", "Records, mugshots, reports & court docket.");
             mdtItem.Activated += (s, e) =>
             {
                 _mainMenu.Visible = false;
                 VulcanMDT.Open(0);
             };
             _mainMenu.Add(mdtItem);
+
+            // --- DEPARTMENT SUBMENUS ---
+            LinkSubmenu("~b~» Duty & Station HQ", "Status, Station Staff, Armory, Garage & Cells", _dutyMenu);
+            LinkSubmenu("~y~» Traffic Stop & DUI", "Lights/Siren, Stops, Breathalyzer & Photo ID", _stopMenu);
+            LinkSubmenu("~o~» Suspect & Medical", "Cuff, Escort, Search, Red Medic Bag & Load", _suspectMenu);
+            LinkSubmenu("~r~» Backup & Tactical", "Code 2/3, Sheriff, SWAT, K9, Air-1, EMS, Tow", _backupMenu);
+            LinkSubmenu("~b~» 911 Dispatch & RP", "14 Realistic RP Callouts, Witnesses & De-escalate", _calloutMenu);
+            LinkSubmenu("~g~» AI RP Chat & Voice", "Gemini live dialogue, voice cache & test", _aiChatMenu);
+            LinkSubmenu("~w~» Wardrobe & Fleet", "EUP Sheriff outfits & 4 add-on patrol cars", _wardrobeMenu);
         }
 
-        private void StyleMenu(NativeMenu menu)
+        private void StyleMenu(NativeMenu menu, Color bannerColor)
         {
             if (menu == null) return;
-            menu.Offset = new PointF(185f, 80f);
-            menu.Width = 440f;
-            menu.Banner = new ScaledRectangle(PointF.Empty, new SizeF(440f, 100f)) { Color = Color.FromArgb(245, 14, 20, 32) };
+            menu.Offset = new PointF(140f, 55f);
+            menu.Width = 465f;
+            menu.Banner = new ScaledRectangle(PointF.Empty, new SizeF(465f, 92f)) { Color = bannerColor };
             if (menu.BannerText != null)
             {
                 menu.BannerText.Font = GTA.UI.Font.ChaletComprimeCologne;
@@ -148,7 +170,6 @@ namespace BlueLineLSPDFR
                     TrafficStopAndALPR.LastAlprStatus,
                     TrafficStopAndALPR.LastAlprLevel);
 
-                // Always draw LSPatrol-style AI dialogue card cleanly above the bottom edge
                 AiChat.DrawDialogueHud();
             }
 
@@ -181,34 +202,40 @@ namespace BlueLineLSPDFR
             CalloutType accepted = Callouts.PendingType;
             Callouts.AcceptPendingCallout();
 
-            if (accepted == CalloutType.ArmedRobbery)
+            bool prevSup = AiChat.SuppressRadio;
+            AiChat.SuppressRadio = true;
+            try
             {
-                PartnerAndBackup.DispatchService(ServiceRole.LocalPatrol, 3);
-                PartnerAndBackup.DispatchService(ServiceRole.SheriffBackup, 3);
+                if (accepted == CalloutType.ArmedRobbery)
+                {
+                    PartnerAndBackup.DispatchService(ServiceRole.LocalPatrol, 3);
+                    PartnerAndBackup.DispatchService(ServiceRole.SheriffBackup, 3);
+                }
+                else if (accepted == CalloutType.StolenSupercar)
+                {
+                    PartnerAndBackup.DispatchService(ServiceRole.StatePatrol, 3);
+                    PartnerAndBackup.DispatchService(ServiceRole.AirSupport, 3);
+                }
+                else if (accepted == CalloutType.ShotsFired)
+                {
+                    PartnerAndBackup.DispatchCode3AllUnits();
+                    PartnerAndBackup.DispatchService(ServiceRole.EMS, 3);
+                }
+                else if (accepted == CalloutType.StolenArmoredTruck)
+                {
+                    PartnerAndBackup.DispatchService(ServiceRole.SwatTeam, 3);
+                    PartnerAndBackup.DispatchService(ServiceRole.AirSupport, 3);
+                }
+                else if (accepted == CalloutType.NarcoticsDeal)
+                {
+                    PartnerAndBackup.DispatchService(ServiceRole.K9Unit, 2);
+                }
+                else if (accepted == CalloutType.DrunkDriver || accepted == CalloutType.DomesticDisturbance)
+                {
+                    PartnerAndBackup.DispatchService(ServiceRole.LocalPatrol, 2);
+                }
             }
-            else if (accepted == CalloutType.StolenSupercar)
-            {
-                PartnerAndBackup.DispatchService(ServiceRole.StatePatrol, 3);
-                PartnerAndBackup.DispatchService(ServiceRole.AirSupport, 3);
-            }
-            else if (accepted == CalloutType.ShotsFired)
-            {
-                PartnerAndBackup.DispatchCode3AllUnits();
-                PartnerAndBackup.DispatchService(ServiceRole.EMS, 3);
-            }
-            else if (accepted == CalloutType.StolenArmoredTruck)
-            {
-                PartnerAndBackup.DispatchService(ServiceRole.SwatTeam, 3);
-                PartnerAndBackup.DispatchService(ServiceRole.AirSupport, 3);
-            }
-            else if (accepted == CalloutType.NarcoticsDeal)
-            {
-                PartnerAndBackup.DispatchService(ServiceRole.K9Unit, 2);
-            }
-            else if (accepted == CalloutType.DrunkDriver || accepted == CalloutType.DomesticDisturbance)
-            {
-                PartnerAndBackup.DispatchService(ServiceRole.LocalPatrol, 2);
-            }
+            finally { AiChat.SuppressRadio = prevSup; }
         }
 
         private void HandleTouchAndControllerInputs()
@@ -323,7 +350,6 @@ namespace BlueLineLSPDFR
                 return;
             }
 
-            // ON-FOOT E / Use button
             if (!IsAnyMenuOpen() && !player.IsInVehicle() && PoliceData.IsControlJustPressed(Control.Context))
             {
                 if (DutyAndTrunk.HoldingFirstAidKit)
@@ -367,7 +393,6 @@ namespace BlueLineLSPDFR
 
                 if (PoliceData.OnDuty)
                 {
-                    // One-tap E / Use near stopped driver OR any nearby ped opens AI RP Chat directly!
                     if ((TrafficStopAndALPR.State == StopState.Stopped || TrafficStopAndALPR.State == StopState.FelonyStop)
                         && TrafficStopAndALPR.TargetVehicle != null && TrafficStopAndALPR.TargetVehicle.Exists()
                         && player.Position.DistanceTo(TrafficStopAndALPR.TargetVehicle.Position) < 4.8f)
@@ -421,7 +446,6 @@ namespace BlueLineLSPDFR
                 return;
             }
 
-            // On-foot AI RP Chat arrow / Use prompt when near a stopped car or nearby ped
             if (PoliceData.OnDuty && !player.IsInVehicle())
             {
                 if ((TrafficStopAndALPR.State == StopState.Stopped || TrafficStopAndALPR.State == StopState.FelonyStop)
