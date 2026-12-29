@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Media;
 using System.Net;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -18,6 +17,9 @@ namespace BlueLineLSPDFR
     {
         [DllImport("winmm.dll", CharSet = CharSet.Auto, SetLastError = true)]
         private static extern bool PlaySound(string pszSound, IntPtr hmod, uint fdwSound);
+
+        [DllImport("winmm.dll", CharSet = CharSet.Auto)]
+        private static extern int mciSendString(string command, StringBuilder buffer, int bufferSize, IntPtr hwndCallback);
 
         private const uint SND_ASYNC = 0x0001;
         private const uint SND_NODEFAULT = 0x0002;
@@ -64,7 +66,6 @@ namespace BlueLineLSPDFR
         private static string _pendingError = null;
         private static bool _pendingIsTest = false;
 
-        // Pending radio audio playback on main thread
         private static string _pendingWavPath = null;
         private static string _pendingWavLabel = null;
         private static string _pendingWavError = null;
@@ -77,7 +78,6 @@ namespace BlueLineLSPDFR
 
         private static readonly Dictionary<int, List<string>> _history = new Dictionary<int, List<string>>();
         private static string _cachedKey = null;
-        private static SoundPlayer _activePlayer = null;
 
         public static Action OpenStopMenuAction = null;
         public static Action OpenSuspectMenuAction = null;
@@ -221,30 +221,34 @@ namespace BlueLineLSPDFR
 
         private static void TryPlayWavFile(string fullPath)
         {
+            string abs = Path.GetFullPath(fullPath);
             string status = "";
             try
             {
-                string abs = Path.GetFullPath(fullPath);
                 bool ok = PlaySound(abs, IntPtr.Zero, SND_FILENAME | SND_ASYNC | SND_NODEFAULT);
                 if (ok)
                 {
                     PoliceData.Notify("~g~[Radio Voice]~w~ Played via winmm! Did you hear Dispatch?");
                     return;
                 }
-                status = "winmm returned false";
+                status = "PlaySound false (err=" + Marshal.GetLastWin32Error() + ")";
             }
             catch (Exception ex)
             {
-                status = "winmm err: " + ex.Message;
+                status = "PlaySound err: " + ex.Message;
             }
 
             try
             {
-                if (_activePlayer != null) _activePlayer.Dispose();
-                _activePlayer = new SoundPlayer(Path.GetFullPath(fullPath));
-                _activePlayer.LoadAsync();
-                _activePlayer.Play();
-                PoliceData.Notify("~g~[Radio Voice]~w~ Played via SoundPlayer! (" + status + ")");
+                mciSendString("close blradio", null, 0, IntPtr.Zero);
+                int openRes = mciSendString("open \"" + abs + "\" type waveaudio alias blradio", null, 0, IntPtr.Zero);
+                int playRes = openRes == 0 ? mciSendString("play blradio", null, 0, IntPtr.Zero) : openRes;
+                if (playRes == 0)
+                {
+                    PoliceData.Notify("~g~[Radio Voice]~w~ Played via MCI! Did you hear Dispatch?");
+                    return;
+                }
+                PoliceData.Notify("~r~[Radio Voice]~w~ Blocked: " + status + " | mci=" + playRes);
             }
             catch (Exception ex)
             {
@@ -508,7 +512,6 @@ namespace BlueLineLSPDFR
                 }
             }
 
-            // Handle pending radio WAV playback test
             string wavPath = null;
             string wavLabel = null;
             string wavErr = null;
@@ -710,7 +713,6 @@ namespace BlueLineLSPDFR
                         return null;
                     }
                     byte[] rawPcm = Convert.FromBase64String(b64);
-                    // Already WAV?
                     if (rawPcm.Length >= 4 && rawPcm[0] == 'R' && rawPcm[1] == 'I' && rawPcm[2] == 'F' && rawPcm[3] == 'F')
                         return rawPcm;
 
@@ -744,33 +746,28 @@ namespace BlueLineLSPDFR
 
         private static byte[] ApplyPoliceRadioFilter(byte[] pcm, int sampleRate)
         {
-            // Light 300Hz-3200Hz bandpass + slight Motorola grit + tiny squelch chirp at start
             int samples = pcm.Length / 2;
             byte[] outBytes = new byte[pcm.Length];
             double hpPrevIn = 0, hpPrevOut = 0;
             double lpPrev = 0;
-            double hpAlpha = 0.92;  // cuts muddy lows below ~300Hz
-            double lpAlpha = 0.55;  // rolls off highs above ~3200Hz
+            double hpAlpha = 0.92;
+            double lpAlpha = 0.55;
 
             for (int i = 0; i < samples; i++)
             {
                 short s = BitConverter.ToInt16(pcm, i * 2);
                 double x = s / 32768.0;
 
-                // High-pass
                 double hp = hpAlpha * (hpPrevOut + x - hpPrevIn);
                 hpPrevIn = x;
                 hpPrevOut = hp;
 
-                // Low-pass
                 lpPrev += lpAlpha * (hp - lpPrev);
 
-                // Mild radio compression / clarity boost
                 double y = lpPrev * 1.45;
                 if (y > 0.95) y = 0.95;
                 else if (y < -0.95) y = -0.95;
 
-                // Tiny 40ms radio key-up click tone at start
                 if (i < (sampleRate * 4) / 100)
                 {
                     y += Math.Sin(2.0 * Math.PI * 1200.0 * i / sampleRate) * 0.12;
@@ -797,12 +794,12 @@ namespace BlueLineLSPDFR
                 bw.Write(Encoding.ASCII.GetBytes("WAVE"));
                 bw.Write(Encoding.ASCII.GetBytes("fmt "));
                 bw.Write(16);
-                bw.Write((short)1); // PCM
-                bw.Write((short)1); // Mono
+                bw.Write((short)1);
+                bw.Write((short)1);
                 bw.Write(sampleRate);
                 bw.Write(byteRate);
-                bw.Write((short)2); // Block align
-                bw.Write((short)16); // Bits per sample
+                bw.Write((short)2);
+                bw.Write((short)16);
                 bw.Write(Encoding.ASCII.GetBytes("data"));
                 bw.Write(pcm.Length);
                 bw.Write(pcm);
