@@ -9,6 +9,7 @@ namespace BlueLineLSPDFR
     public enum LicenseStatus { Valid, Suspended, Expired, Revoked }
     public enum ReportOutcome { Warning, Citation, Arrest }
     public enum NarcoticType { None, Prescription, Fentanyl, Methamphetamine, Cocaine }
+    public enum DutyStatus { OffDuty, Available, Busy, Unavailable }
 
     public class ChargeDef
     {
@@ -60,7 +61,6 @@ namespace BlueLineLSPDFR
         public bool BreathTested { get; set; }
         public bool SwabTested { get; set; }
 
-        // Medical / DOA persistence
         public bool MedicalChecked { get; set; }
         public bool IsDoa { get; set; }
 
@@ -107,6 +107,7 @@ namespace BlueLineLSPDFR
         public static readonly Random Rng = new Random();
 
         public static bool OnDuty = false;
+        public static DutyStatus CurrentDutyStatus = DutyStatus.OffDuty;
         public static string Callsign = "SAM-44";
         public static string OfficerName = "Sgt. M. Powers";
         public static string AgencyName = "Blaine County Sheriff's Office";
@@ -219,7 +220,7 @@ namespace BlueLineLSPDFR
                 HiddenWeapon = armed ? (Rng.Next(2) == 0 ? WeaponHash.Pistol : WeaponHash.CombatPistol) : WeaponHash.Unarmed,
                 WillFleeOrFight = forceHostile || (warrant && Rng.Next(100) < 55) || (lic == LicenseStatus.Suspended && Rng.Next(100) < 25),
                 IsIntoxicated = intox, BacLevel = bac, OralSwabResult = swab,
-                IsDoa = Rng.Next(100) < 45 // ~45% chance of DOA if killed/downed
+                IsDoa = Rng.Next(100) < 45
             };
 
             int itemRoll = Rng.Next(100);
