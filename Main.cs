@@ -31,6 +31,7 @@ namespace BlueLineLSPDFR
         private NativeMenu _suspectMenu;
         private NativeMenu _backupMenu;
         private NativeMenu _calloutMenu;
+        private NativeMenu _aiChatMenu;
 
         private int _lastSlowTick = 0;
         private int _lastInputMs = 0;
@@ -54,6 +55,7 @@ namespace BlueLineLSPDFR
             _suspectMenu = SuspectAndEvidence.BuildMenu(_pool);
             _backupMenu = PartnerAndBackup.BuildMenu(_pool);
             _calloutMenu = Callouts.BuildMenu(_pool);
+            _aiChatMenu = AiChat.BuildMenu(_pool);
 
             VulcanMDT.Initialize(_pool, _backupMenu);
             _pool.Add(_mainMenu);
@@ -64,6 +66,7 @@ namespace BlueLineLSPDFR
             _suspectMenu.Parent = _mainMenu;
             _backupMenu.Parent = _mainMenu;
             _calloutMenu.Parent = _mainMenu;
+            _aiChatMenu.Parent = _mainMenu;
 
             StyleMenu(_mainMenu);
             StyleMenu(_dutyMenu);
@@ -75,13 +78,15 @@ namespace BlueLineLSPDFR
             StyleMenu(_suspectMenu);
             StyleMenu(_backupMenu);
             StyleMenu(_calloutMenu);
+            StyleMenu(_aiChatMenu);
 
             LinkSubmenu("Duty & HQ", "10-41/42, Staff, Armory, Motor Pool & Cells", _dutyMenu);
-            LinkSubmenu("Wardrobe & Fleet", "Total Cop Overhaul Gear & 4 Add-On Cars", _wardrobeMenu);
+            LinkSubmenu("Wardrobe & Fleet", "EUP Lite Gear & 4 Add-On Cars", _wardrobeMenu);
             LinkSubmenu("Traffic Stop", "F10 Lights/Siren, Stops, DUI & Photo ID", _stopMenu);
             LinkSubmenu("Suspect & Evidence", "Cuff, Search, Red Medic Bag & Load Car", _suspectMenu);
             LinkSubmenu("Backup & Units", "Partner, Code 3, SWAT, K9, Air-1, EMS, Tow", _backupMenu);
             LinkSubmenu("Dispatch Callouts", "Accept, trigger or clear 911 callouts", _calloutMenu);
+            LinkSubmenu("AI RP Chat (Gemini)", "Live AI suspects, witnesses & voice reactions", _aiChatMenu);
 
             NativeItem mdtItem = new NativeItem("Vulcan MDT Tablet", "Dark-mode records, mugshots, report & docket.");
             mdtItem.Activated += (s, e) =>
@@ -158,6 +163,7 @@ namespace BlueLineLSPDFR
                 PartnerAndBackup.TickSlow();
                 Callouts.TickSlow();
                 GlobalAI.TickSlow();
+                AiChat.TickSlow();
                 PoliceData.ProcessCourtDocket();
             }
 
@@ -422,6 +428,7 @@ namespace BlueLineLSPDFR
                 _suspectMenu.Visible = false;
                 _backupMenu.Visible = false;
                 _calloutMenu.Visible = false;
+                _aiChatMenu.Visible = false;
             }
             else
             {
@@ -436,7 +443,7 @@ namespace BlueLineLSPDFR
                    (DutyAndTrunk.GarageMenu != null && DutyAndTrunk.GarageMenu.Visible) ||
                    (DutyAndTrunk.BookingMenu != null && DutyAndTrunk.BookingMenu.Visible) ||
                    _wardrobeMenu.Visible || _stopMenu.Visible || _suspectMenu.Visible ||
-                   _backupMenu.Visible || _calloutMenu.Visible;
+                   _backupMenu.Visible || _calloutMenu.Visible || _aiChatMenu.Visible;
         }
 
         private void OnAborted(object sender, EventArgs e)
