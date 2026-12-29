@@ -278,39 +278,70 @@ namespace BlueLineLSPDFR
             }
         }
 
-        public static void ToggleDuty()
+        public static void SetDutyStatus(DutyStatus newStatus)
         {
-            PoliceData.OnDuty = !PoliceData.OnDuty;
+            bool wasOnDuty = PoliceData.OnDuty;
+            PoliceData.CurrentDutyStatus = newStatus;
+            PoliceData.OnDuty = newStatus != DutyStatus.OffDuty;
+
             Ped player = Game.Player.Character;
             PoliceData.PlayRadioBeep();
 
             if (PoliceData.OnDuty)
             {
-                PoliceData.LastOfficerHealth = player.Health;
-                PoliceData.IsOfficerBleeding = false;
+                if (!wasOnDuty)
+                {
+                    PoliceData.LastOfficerHealth = player.Health;
+                    PoliceData.IsOfficerBleeding = false;
 
-                player.Armor = 100;
-                player.Weapons.Give(WeaponHash.StunGun, 1, false, true);
-                player.Weapons.Give(WeaponHash.CombatPistol, 180, true, true);
-                player.Weapons.Give(WeaponHash.Flashlight, 1, false, true);
-                player.Weapons.Give(WeaponHash.Nightstick, 1, false, true);
+                    player.Armor = 100;
+                    player.Weapons.Give(WeaponHash.StunGun, 1, false, true);
+                    player.Weapons.Give(WeaponHash.CombatPistol, 180, true, true);
+                    player.Weapons.Give(WeaponHash.Flashlight, 1, false, true);
+                    player.Weapons.Give(WeaponHash.Nightstick, 1, false, true);
 
-                Game.MaxWantedLevel = 0;
-                Game.Player.WantedLevel = 0;
-                int copGroup = Function.Call<int>(Hash.GET_HASH_KEY, "COP");
-                int pGroup = player.RelationshipGroup.Hash;
-                Function.Call(Hash.SET_POLICE_IGNORE_PLAYER, Game.Player.Handle, false);
-                Function.Call(Hash.SET_RELATIONSHIP_BETWEEN_GROUPS, 1, copGroup, pGroup);
-                Function.Call(Hash.SET_RELATIONSHIP_BETWEEN_GROUPS, 1, pGroup, copGroup);
+                    Game.MaxWantedLevel = 0;
+                    Game.Player.WantedLevel = 0;
+                    int copGroup = Function.Call<int>(Hash.GET_HASH_KEY, "COP");
+                    int pGroup = player.RelationshipGroup.Hash;
+                    Function.Call(Hash.SET_POLICE_IGNORE_PLAYER, Game.Player.Handle, false);
+                    Function.Call(Hash.SET_RELATIONSHIP_BETWEEN_GROUPS, 1, copGroup, pGroup);
+                    Function.Call(Hash.SET_RELATIONSHIP_BETWEEN_GROUPS, 1, pGroup, copGroup);
+                }
 
-                PoliceData.Notify("~b~[DISPATCH]~w~ Copy " + PoliceData.OfficerName + ", 10-41 In Service (" + PoliceData.Callsign + ").");
-                AiChat.PlayRadioExchange(
-                    "duty_1041",
-                    "Dispatch, show me Sam forty-four, ten forty-one, in service.",
-                    "Copy Sam forty-four, showing you ten forty-one, in service.",
-                    "Dispatch, show me SAM-44 10-41.",
-                    "Copy SAM-44, showing you 10-41, in service.",
-                    true);
+                if (newStatus == DutyStatus.Available)
+                {
+                    PoliceData.Notify("~g~[DISPATCH]~w~ Copy " + PoliceData.Callsign + ", 10-41 Available for calls.");
+                    AiChat.PlayRadioExchange(
+                        "duty_1041",
+                        "Dispatch, show me Sam forty-four, ten forty-one, available for calls.",
+                        "Copy Sam forty-four, showing you ten forty-one, available.",
+                        "Dispatch, show me SAM-44 10-41 available.",
+                        "Copy SAM-44, showing you 10-41 available.",
+                        true);
+                }
+                else if (newStatus == DutyStatus.Busy)
+                {
+                    PoliceData.Notify("~y~[DISPATCH]~w~ Copy " + PoliceData.Callsign + ", 10-6 Busy (new 911 calls paused).");
+                    AiChat.PlayRadioExchange(
+                        "duty_1006",
+                        "Dispatch, show me Sam forty-four, ten-six, busy.",
+                        "Copy Sam forty-four, showing you busy.",
+                        "Dispatch, show me SAM-44 10-6 busy.",
+                        "Copy SAM-44, showing you busy.",
+                        true);
+                }
+                else if (newStatus == DutyStatus.Unavailable)
+                {
+                    PoliceData.Notify("~r~[DISPATCH]~w~ Copy " + PoliceData.Callsign + ", 10-7 Unavailable (out of service).");
+                    AiChat.PlayRadioExchange(
+                        "duty_1007",
+                        "Dispatch, show me Sam forty-four, ten-seven, unavailable.",
+                        "Copy Sam forty-four, showing you unavailable.",
+                        "Dispatch, show me SAM-44 10-7 unavailable.",
+                        "Copy SAM-44, showing you unavailable.",
+                        true);
+                }
             }
             else
             {
@@ -328,6 +359,11 @@ namespace BlueLineLSPDFR
                     "Copy SAM-44, showing you 10-42. Stay safe.",
                     true);
             }
+        }
+
+        public static void ToggleDuty()
+        {
+            SetDutyStatus(PoliceData.OnDuty ? DutyStatus.OffDuty : DutyStatus.Available);
         }
 
         private static bool LoadAnim(string dict, int maxWaitMs = 300)
@@ -764,10 +800,21 @@ namespace BlueLineLSPDFR
 
         public static NativeMenu BuildMenu(ObjectPool pool)
         {
-            NativeMenu menu = new NativeMenu("Duty & HQ", "Office, Staff & Gear");
+            NativeMenu menu = new NativeMenu("Duty & HQ", "Patrol Status, Staff & Gear");
             pool.Add(menu);
 
-            NativeItem dutyItem = new NativeItem("Toggle Duty (10-41 / 10-42)", "Go on or off patrol duty.");
+            NativeListItem<string> statusItem = new NativeListItem<string>("Patrol Status", "Switch Available, Busy, Unavailable, or Off Duty.",
+                new string[] { "10-41 Available", "10-6 Busy", "10-7 Unavailable", "10-42 Off Duty" });
+            statusItem.Activated += (s, e) =>
+            {
+                if (statusItem.SelectedIndex == 0) SetDutyStatus(DutyStatus.Available);
+                else if (statusItem.SelectedIndex == 1) SetDutyStatus(DutyStatus.Busy);
+                else if (statusItem.SelectedIndex == 2) SetDutyStatus(DutyStatus.Unavailable);
+                else SetDutyStatus(DutyStatus.OffDuty);
+            };
+            menu.Add(statusItem);
+
+            NativeItem dutyItem = new NativeItem("Quick Toggle (10-41 / 10-42)", "Instant clock in or clock out.");
             dutyItem.Activated += (s, e) => ToggleDuty();
             menu.Add(dutyItem);
 
