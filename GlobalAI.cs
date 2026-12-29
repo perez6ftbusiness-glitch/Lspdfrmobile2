@@ -8,6 +8,7 @@ namespace BlueLineLSPDFR
     {
         private static int _lastGlobalTick = 0;
         private static bool _wasOnDuty = false;
+        private static int _lastPlayerHandle = 0;
 
         public static void TickSlow()
         {
@@ -16,11 +17,33 @@ namespace BlueLineLSPDFR
                 if (_wasOnDuty)
                 {
                     _wasOnDuty = false;
+                    _lastPlayerHandle = 0;
                     Game.MaxWantedLevel = 5;
+                    int copGroup = Function.Call<int>(Hash.GET_HASH_KEY, "COP");
+                    int playerGroup = Game.Player.Character.RelationshipGroup.Hash;
+                    Function.Call(Hash.SET_RELATIONSHIP_BETWEEN_GROUPS, 3, copGroup, playerGroup);
+                    Function.Call(Hash.SET_RELATIONSHIP_BETWEEN_GROUPS, 3, playerGroup, copGroup);
                 }
                 return;
             }
-            _wasOnDuty = true;
+
+            Ped player = Game.Player.Character;
+
+            if (!_wasOnDuty || player.Handle != _lastPlayerHandle)
+            {
+                _wasOnDuty = true;
+                _lastPlayerHandle = player.Handle;
+                Game.MaxWantedLevel = 0;
+                if (Game.Player.WantedLevel > 0) Game.Player.WantedLevel = 0;
+
+                // Keep false so GTA police AI doesn't brake-stutter around you while clocked in
+                Function.Call(Hash.SET_POLICE_IGNORE_PLAYER, Game.Player.Handle, false);
+
+                int copGroup = Function.Call<int>(Hash.GET_HASH_KEY, "COP");
+                int playerGroup = player.RelationshipGroup.Hash;
+                Function.Call(Hash.SET_RELATIONSHIP_BETWEEN_GROUPS, 1, copGroup, playerGroup); // 1 = Respect
+                Function.Call(Hash.SET_RELATIONSHIP_BETWEEN_GROUPS, 1, playerGroup, copGroup);
+            }
 
             if (Game.MaxWantedLevel != 0)
                 Game.MaxWantedLevel = 0;
@@ -29,15 +52,6 @@ namespace BlueLineLSPDFR
 
             if (Game.GameTime - _lastGlobalTick < 500) return;
             _lastGlobalTick = Game.GameTime;
-
-            Ped player = Game.Player.Character;
-
-            // Continuously enforce friendly/companion status between COP group & Player (prevents cop-on-cop or attacking you!)
-            int copGroup = Function.Call<int>(Hash.GET_HASH_KEY, "COP");
-            int playerGroup = player.RelationshipGroup.Hash;
-            Function.Call(Hash.SET_POLICE_IGNORE_PLAYER, Game.Player.Handle, true);
-            Function.Call(Hash.SET_RELATIONSHIP_BETWEEN_GROUPS, 0, copGroup, playerGroup); // 0 = Companion
-            Function.Call(Hash.SET_RELATIONSHIP_BETWEEN_GROUPS, 0, playerGroup, copGroup);
 
             bool playerInDanger = player.IsInCombat || player.IsShooting || TrafficStopAndALPR.State == StopState.Pursuit;
             if (!playerInDanger) return;
