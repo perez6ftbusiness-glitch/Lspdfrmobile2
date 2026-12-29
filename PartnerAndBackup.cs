@@ -119,18 +119,37 @@ namespace BlueLineLSPDFR
             spawnHeading = Game.Player.Character.Heading;
         }
 
-        private static Ped SpawnCleanDriver(PedHash hash, Vector3 pos, float heading)
+        private static string GetEupModelForRole(ServiceRole role)
         {
-            Model m = new Model(hash);
-            m.Request(600);
-            if (!m.IsValid) m = new Model(PedHash.Cop01SMY);
+            if (role == ServiceRole.LocalPatrol || role == ServiceRole.K9Unit)
+                return AppearanceAndFleet.GetRandomLspdPed();
+            if (role == ServiceRole.SheriffBackup)
+                return AppearanceAndFleet.GetRandomBcsoPed();
+            if (role == ServiceRole.StatePatrol)
+                return AppearanceAndFleet.GetRandomSahpPed();
+            if (role == ServiceRole.SwatTeam)
+                return AppearanceAndFleet.GetRandomSwatPed();
+            if (role == ServiceRole.Transport)
+                return AppearanceAndFleet.UseEupPedsForAi ? "s_f_y_prisguard_01" : "";
+            if (role == ServiceRole.EMS)
+                return AppearanceAndFleet.GetRandomEmsPed();
+            if (role == ServiceRole.FireDept)
+                return AppearanceAndFleet.GetFirePed();
+            if (role == ServiceRole.Coroner)
+                return AppearanceAndFleet.GetRandomCoronerPed();
+            return "";
+        }
 
+        private static Ped SpawnCleanDriver(string modelName, PedHash fallbackHash, Vector3 pos, float heading)
+        {
+            Model m = AppearanceAndFleet.ResolvePedModel(modelName, fallbackHash);
             Ped p = World.CreatePed(m, pos, heading);
             if (p != null && p.Exists())
             {
-                Function.Call(Hash.SET_PED_DEFAULT_COMPONENT_VARIATION, p.Handle);
-                if (hash == AppearanceAndFleet.CurrentOutfit.Model)
-                    AppearanceAndFleet.ApplyComponentsToPed(p, AppearanceAndFleet.CurrentOutfit);
+                if (!string.IsNullOrEmpty(modelName))
+                    Function.Call(Hash.SET_PED_RANDOM_COMPONENT_VARIATION, p.Handle, 0);
+                else
+                    Function.Call(Hash.SET_PED_DEFAULT_COMPONENT_VARIATION, p.Handle);
                 p.Armor = 100;
             }
             return p;
@@ -174,7 +193,8 @@ namespace BlueLineLSPDFR
             DismissPartner();
             Ped player = Game.Player.Character;
             Vector3 spawnPos = player.Position - player.RightVector * 2.2f;
-            PartnerPed = AppearanceAndFleet.SpawnOfficerByModel(PedHash.Cop01SMY, spawnPos, player.Heading, WeaponHash.CarbineRifle);
+            string partnerModel = AppearanceAndFleet.GetRandomLspdPed();
+            PartnerPed = AppearanceAndFleet.SpawnOfficerByName(partnerModel, PedHash.Cop01SMY, spawnPos, player.Heading, WeaponHash.CarbineRifle);
             if (PartnerPed == null || !PartnerPed.Exists()) return;
 
             PartnerPed.BlockPermanentEvents = false;
@@ -186,7 +206,7 @@ namespace BlueLineLSPDFR
             PartnerBlip.Name = "Partner: LSPD Officer";
 
             PartnerWaiting = false;
-            PoliceData.Notify("~b~[Partner]~w~ LSPD Partner is 10-41 with you.");
+            PoliceData.Notify("~b~[Partner]~w~ EUP Partner is 10-41 with you.");
         }
 
         public static void DismissPartner()
@@ -346,7 +366,7 @@ namespace BlueLineLSPDFR
                 Function.Call(Hash.SET_HELI_BLADES_FULL_SPEED, heli.Handle);
                 Function.Call((Hash)HASH_SET_SEARCHLIGHT, heli.Handle, true, true);
 
-                Ped pilot = AppearanceAndFleet.SpawnOfficerByModel(PedHash.Cop01SMY, heliSpawn + Vector3.WorldUp * 2f, player.Heading);
+                Ped pilot = AppearanceAndFleet.SpawnOfficerByName(AppearanceAndFleet.GetAirPilotPed(), PedHash.Cop01SMY, heliSpawn + Vector3.WorldUp * 2f, player.Heading);
                 if (pilot == null || !pilot.Exists()) { heli.Delete(); return; }
                 pilot.IsPersistent = true;
                 pilot.SetIntoVehicle(heli, VehicleSeat.Driver);
@@ -446,8 +466,8 @@ namespace BlueLineLSPDFR
                 veh.IsSirenActive = true;
             }
 
-            // Spawn driver cleanly just like EMS (no weapons / no player relationship override while driving)
-            Ped driver = SpawnCleanDriver(pedHash, spawnPos + new Vector3(1f, 1f, 0f), spawnHeading);
+            // Spawn EUP add-on officer cleanly (falls back to vanilla pedHash if needed)
+            Ped driver = SpawnCleanDriver(GetEupModelForRole(role), pedHash, spawnPos + new Vector3(1f, 1f, 0f), spawnHeading);
             if (driver == null || !driver.Exists()) { veh.Delete(); return; }
             driver.IsPersistent = true;
             driver.BlockPermanentEvents = true;
@@ -471,7 +491,7 @@ namespace BlueLineLSPDFR
             VehicleSeat[] seats = { VehicleSeat.Passenger, VehicleSeat.LeftRear, VehicleSeat.RightRear };
             for (int e = 0; e < extraOfficers && e < seats.Length; e++)
             {
-                Ped extra = SpawnCleanDriver(pedHash, spawnPos + new Vector3(2f + e, 1f, 0f), spawnHeading);
+                Ped extra = SpawnCleanDriver(GetEupModelForRole(role), pedHash, spawnPos + new Vector3(2f + e, 1f, 0f), spawnHeading);
                 if (extra != null && extra.Exists())
                 {
                     extra.IsPersistent = true;
@@ -882,7 +902,7 @@ namespace BlueLineLSPDFR
             NativeMenu menu = new NativeMenu("Backup & Units", "Full LSPDFR Dispatch Roster");
             pool.Add(menu);
 
-            NativeItem spawnPartner = new NativeItem("Partner: Spawn LSPD Officer", "Spawns your LSPD partner.");
+            NativeItem spawnPartner = new NativeItem("Partner: Spawn EUP Officer", "Spawns your EUP LSPD partner.");
             spawnPartner.Activated += (s, e) => SpawnPartner();
             menu.Add(spawnPartner);
 
@@ -914,7 +934,7 @@ namespace BlueLineLSPDFR
             stateItem.Activated += (s, e) => DispatchService(ServiceRole.StatePatrol, 3);
             menu.Add(stateItem);
 
-            NativeItem swatItem = new NativeItem("SWAT / NOOSE (4 Armored)", "Heavy SUV + 4 rifle operators.");
+            NativeItem swatItem = new NativeItem("SWAT / NOOSE (4 Armored)", "Heavy SUV + 4 EUP tactical operators.");
             swatItem.Activated += (s, e) => DispatchService(ServiceRole.SwatTeam, 3);
             menu.Add(swatItem);
 
