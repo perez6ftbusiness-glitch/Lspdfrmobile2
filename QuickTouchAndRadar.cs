@@ -209,7 +209,7 @@ namespace BlueLineLSPDFR
             if (pr != null && pr.Exists())
             {
                 pr.Heading = heading;
-                pr.PlaceOnGround();
+                Function.Call(Hash.PLACE_OBJECT_ON_GROUND_OR_OBJECT_PROPERLY, pr.Handle);
                 ActiveSpikes.Add(new ActiveSpikeStrip
                 {
                     PropEntity = pr,
@@ -233,7 +233,7 @@ namespace BlueLineLSPDFR
                 {
                     foreach (Ped ex in u.ExtraCrew)
                     {
-                        if (ex != null && ex.Exists() && !ex.IsDead && ex.Model.Hash == (int)PedHash.Rottweiler)
+                        if (ex != null && ex.Exists() && !ex.IsDead && (uint)ex.Model.Hash == (uint)PedHash.Rottweiler)
                         {
                             dog = ex;
                             break;
@@ -337,7 +337,6 @@ namespace BlueLineLSPDFR
 
         public static void Draw()
         {
-            // Keep cursor active on touch so iPad taps register directly
             Function.Call((Hash)HASH_SHOW_CURSOR_THIS_FRAME);
 
             float touchX = Function.Call<float>((Hash)HASH_GET_CONTROL_NORMAL, 0, 239);
@@ -348,7 +347,7 @@ namespace BlueLineLSPDFR
             // 1. Draw Touch Action Dock (Top Right)
             DrawTouchDock(touchX, touchY, tapped);
 
-            // 2. Draw Speedometer & Radar HUD (Bottom Right above mini controls)
+            // 2. Draw Speedometer & Radar HUD (Bottom Right)
             DrawVehicleHud();
         }
 
