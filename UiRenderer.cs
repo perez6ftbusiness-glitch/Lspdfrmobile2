@@ -67,6 +67,33 @@ namespace BlueLineLSPDFR
         private static int _dispStartMs = 0;
         private static int _dispEndMs = 0;
 
+        // End-of-Shift Scorecard
+        private static bool _shiftVisible = false;
+        private static int _shiftExpireMs = 0;
+        private static string _shiftRank = "";
+        private static int _shiftXp = 0;
+        private static int _shiftCash = 0;
+        private static int _shiftStops = 0;
+        private static int _shiftCites = 0;
+        private static int _shiftArrests = 0;
+        private static int _shiftCalls = 0;
+        private static int _shiftPay = 0;
+
+        public static void ShowShiftSummary(int durationMs = 11000)
+        {
+            PoliceData.LoadCareer();
+            _shiftRank = PoliceData.GetRankTitle(PoliceData.OfficerXP);
+            _shiftXp = PoliceData.OfficerXP;
+            _shiftCash = PoliceData.OfficerCash;
+            _shiftStops = PoliceData.ShiftStops;
+            _shiftCites = PoliceData.ShiftCitations;
+            _shiftArrests = PoliceData.ShiftArrests;
+            _shiftCalls = PoliceData.ShiftCallouts;
+            _shiftPay = PoliceData.ShiftPayEarned;
+            _shiftExpireMs = Game.GameTime + durationMs;
+            _shiftVisible = true;
+        }
+
         public static void ShowDocuments(PedRecord pedRec, VehicleRecord vehRec, int durationMs = 10000)
         {
             _docsPed = pedRec;
@@ -208,6 +235,30 @@ namespace BlueLineLSPDFR
         {
             if (string.IsNullOrEmpty(s)) return "";
             return s.Length <= maxLen ? s : s.Substring(0, maxLen - 2) + "..";
+        }
+
+        private static void DrawShiftSummaryCard()
+        {
+            if (!_shiftVisible) return;
+            if (Game.GameTime > _shiftExpireMs || VulcanMDT.IsVisible) { _shiftVisible = false; return; }
+
+            float w = 0.275f, h = 0.220f;
+            float left = 0.362f, top = 0.190f;
+
+            Card(left, top, w, h, new UiColor(12, 17, 28, 244), AccentBlue);
+            RectTopLeft(left, top, w, 0.032f, new UiColor(20, 48, 96, 255));
+            Text("END OF SHIFT SUMMARY", left + 0.010f, top + 0.006f, 0.24f, TextPrimary, 4, 1);
+            Text("10-42", left + w - 0.010f, top + 0.007f, 0.22f, StatusAmber, 4, 2);
+
+            Text("Rank: " + _shiftRank.ToUpper() + "  (" + _shiftXp + " XP)", left + 0.012f, top + 0.044f, 0.24f, AccentBlue, 4, 1);
+            Text("Traffic Stops / Warnings: " + _shiftStops, left + 0.012f, top + 0.074f, 0.21f, TextPrimary, 0, 1);
+            Text("Citations Issued: " + _shiftCites, left + 0.012f, top + 0.098f, 0.21f, TextPrimary, 0, 1);
+            Text("Arrests Made: " + _shiftArrests, left + 0.012f, top + 0.122f, 0.21f, TextPrimary, 0, 1);
+            Text("911 Callouts Resolved: " + _shiftCalls, left + 0.012f, top + 0.146f, 0.21f, TextPrimary, 0, 1);
+
+            RectTopLeft(left + 0.010f, top + 0.175f, w - 0.020f, 0.034f, BadgeBgGreen);
+            Text("SHIFT PAY: +$" + _shiftPay.ToString("N0") + "   |   TOTAL: $" + _shiftCash.ToString("N0"),
+                left + w * 0.5f, top + 0.181f, 0.23f, StatusGreen, 4, 0);
         }
 
         private static void DrawLabDevice()
@@ -398,6 +449,7 @@ namespace BlueLineLSPDFR
             DrawDispatchCard();
             DrawActiveDocuments();
             DrawLabDevice();
+            DrawShiftSummaryCard();
         }
     }
 }
