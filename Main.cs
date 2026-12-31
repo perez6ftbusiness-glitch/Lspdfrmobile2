@@ -22,6 +22,7 @@ namespace BlueLineLSPDFR
         private bool _f7WasDown = false;
         private bool _f10WasDown = false;
         private bool _bWasDown = false;
+        private bool _wasOnCallout = false;
 
         private readonly ObjectPool _pool = new ObjectPool();
         private NativeMenu _mainMenu;
@@ -46,9 +47,10 @@ namespace BlueLineLSPDFR
             Aborted += OnAborted;
             Interval = 0;
 
+            PoliceData.LoadCareer();
             DutyAndTrunk.InitializeBlips();
 
-            _mainMenu = new NativeMenu("BLUELINE PATROL", PoliceData.Callsign + "  •  Dispatch Terminal");
+            _mainMenu = new NativeMenu("BLUELINE PATROL", PoliceData.Callsign + " | " + PoliceData.GetRankTitle(PoliceData.OfficerXP) + " | $" + PoliceData.OfficerCash);
             _dutyMenu = DutyAndTrunk.BuildMenu(_pool);
             _wardrobeMenu = AppearanceAndFleet.BuildMenu(_pool);
             _stopMenu = TrafficStopAndALPR.BuildMenu(_pool);
@@ -83,6 +85,7 @@ namespace BlueLineLSPDFR
             StyleMenu(_calloutMenu, Color.FromArgb(245, 14, 96, 108));
             StyleMenu(_aiChatMenu, Color.FromArgb(245, 18, 102, 64));
 
+            // --- 1-TAP PATROL CONTROLS RIGHT ON TOP MENU ---
             NativeListItem<string> quickStatus = new NativeListItem<string>("~b~Status", "Switch Available, Busy, Unavailable, or Off Duty.",
                 new string[] { "10-41 Available", "10-6 Busy", "10-7 Unavail", "10-42 Off Duty" });
             quickStatus.Activated += (s, e) =>
@@ -94,29 +97,38 @@ namespace BlueLineLSPDFR
             };
             _mainMenu.Add(quickStatus);
 
-            NativeItem quickBackup = new NativeItem("~r~Quick Code 3 Backup", "Immediately dispatches LSPD 2-Man Code 3.");
-            quickBackup.Activated += (s, e) =>
-            {
-                _mainMenu.Visible = false;
-                PartnerAndBackup.DispatchService(ServiceRole.LocalPatrol, 3);
-            };
+            NativeItem quickBackup = new NativeItem("~r~Quick Code 3 Backup", "Dispatches LSPD 2-Man Code 3 right now.");
+            quickBackup.Activated += (s, e) => { _mainMenu.Visible = false; PartnerAndBackup.DispatchService(ServiceRole.LocalPatrol, 3); };
             _mainMenu.Add(quickBackup);
 
+            NativeItem spikeBtn = new NativeItem("~y~Deploy Spike Strip", "Drops stingers on road to pop fleeing tires.");
+            spikeBtn.Activated += (s, e) => { _mainMenu.Visible = false; QuickTouchAndRadar.DeploySpikeStrip(); };
+            _mainMenu.Add(spikeBtn);
+
+            NativeItem roadblockBtn = new NativeItem("~o~Call 2-Car Roadblock", "Spawns a police roadblock ahead.");
+            roadblockBtn.Activated += (s, e) => { _mainMenu.Visible = false; QuickTouchAndRadar.DeployBackupRoadblock(); };
+            _mainMenu.Add(roadblockBtn);
+
+            NativeItem cruiseBtn = new NativeItem("~c~Cruise Control (Toggle)", "Locks current vehicle MPH until brake/gas.");
+            cruiseBtn.Activated += (s, e) => { _mainMenu.Visible = false; QuickTouchAndRadar.ToggleCruiseControl(); };
+            _mainMenu.Add(cruiseBtn);
+
+            NativeItem k9Btn = new NativeItem("~w~K9 Attack / Sniff Car", "Orders active K9 to bite runner or sniff car.");
+            k9Btn.Activated += (s, e) => { _mainMenu.Visible = false; QuickTouchAndRadar.TriggerK9Action(); };
+            _mainMenu.Add(k9Btn);
+
             NativeItem mdtItem = new NativeItem("~g~Open Vulcan MDT Tablet", "Records, mugshots, reports & court docket.");
-            mdtItem.Activated += (s, e) =>
-            {
-                _mainMenu.Visible = false;
-                VulcanMDT.Open(0);
-            };
+            mdtItem.Activated += (s, e) => { _mainMenu.Visible = false; VulcanMDT.Open(0); };
             _mainMenu.Add(mdtItem);
 
-            LinkSubmenu("~b~» Duty & Station HQ", "Status, Station Staff, Armory, Garage & Cells", _dutyMenu);
-            LinkSubmenu("~y~» Traffic Stop & DUI", "Lights/Siren, Stops, Breathalyzer & Photo ID", _stopMenu);
-            LinkSubmenu("~o~» Suspect & Medical", "Cuff, Escort, Search, Red Medic Bag & Load", _suspectMenu);
-            LinkSubmenu("~r~» Backup & Tactical", "Code 2/3, Sheriff, SWAT, K9, Air-1, EMS, Tow", _backupMenu);
-            LinkSubmenu("~b~» 911 Dispatch & RP", "18 Realistic RP Callouts, Witnesses & De-escalate", _calloutMenu);
-            LinkSubmenu("~g~» AI RP Chat & Voice", "Gemini live dialogue, voice cache & test", _aiChatMenu);
-            LinkSubmenu("~w~» Wardrobe & Fleet", "EUP Sheriff outfits & 4 add-on patrol cars", _wardrobeMenu);
+            // --- DEPARTMENT SUBMENUS ---
+            LinkSubmenu("~b~> Duty & Station HQ", "Status, Station Staff, Armory, Garage & Cells", _dutyMenu);
+            LinkSubmenu("~y~> Traffic Stop & DUI", "Lights/Siren, Stops, Breathalyzer & Photo ID", _stopMenu);
+            LinkSubmenu("~o~> Suspect & Medical", "Cuff, Escort, Search, Red Medic Bag & Load", _suspectMenu);
+            LinkSubmenu("~r~> Backup & Tactical", "Code 2/3, Sheriff, SWAT, K9, Air-1, EMS, Tow", _backupMenu);
+            LinkSubmenu("~b~> 911 Dispatch & RP", "18 Realistic RP Callouts, Witnesses & De-escalate", _calloutMenu);
+            LinkSubmenu("~g~> AI RP Chat & Voice", "Gemini live dialogue, Ped Voice toggle & cache", _aiChatMenu);
+            LinkSubmenu("~w~> Wardrobe & Fleet", "EUP Sheriff outfits & 4 add-on patrol cars", _wardrobeMenu);
         }
 
         private void StyleMenu(NativeMenu menu, Color bannerColor)
@@ -148,7 +160,6 @@ namespace BlueLineLSPDFR
             _pool.Process();
             VulcanMDT.Process();
 
-            // Run live Touch Control Dock, Cruise Control, Radar & Speedometer every frame
             QuickTouchAndRadar.Tick();
 
             if (!VulcanMDT.IsVisible)
@@ -171,12 +182,7 @@ namespace BlueLineLSPDFR
                     TrafficStopAndALPR.LastAlprLevel);
 
                 AiChat.DrawDialogueHud();
-
-                // Draw top-right Quick Touch buttons & speedometer HUD
-                if (!IsAnyMenuOpen())
-                {
-                    QuickTouchAndRadar.Draw();
-                }
+                QuickTouchAndRadar.Draw();
             }
 
             if (PoliceData.TrafficDensityOverride >= 0f)
@@ -198,6 +204,18 @@ namespace BlueLineLSPDFR
                 GlobalAI.TickSlow();
                 AiChat.TickSlow();
                 PoliceData.ProcessCourtDocket();
+
+                // Award Career XP & Pay whenever a 911 callout finishes Code 4 while on duty
+                if (_wasOnCallout && Callouts.ActiveType == CalloutType.None && PoliceData.OnDuty)
+                {
+                    _wasOnCallout = false;
+                    PoliceData.ShiftCallouts++;
+                    PoliceData.AwardCareer(75, 200, "911 Callout Resolved");
+                }
+                else
+                {
+                    _wasOnCallout = Callouts.ActiveType != CalloutType.None;
+                }
             }
 
             DrawStationMarkersAndPrompts();
@@ -486,6 +504,7 @@ namespace BlueLineLSPDFR
             }
             else
             {
+                _mainMenu.Description = PoliceData.Callsign + " | " + PoliceData.GetRankTitle(PoliceData.OfficerXP) + " | $" + PoliceData.OfficerCash;
                 _mainMenu.Visible = true;
             }
         }
