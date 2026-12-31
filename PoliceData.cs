@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using GTA;
 using GTA.Math;
 using GTA.Native;
@@ -118,6 +119,16 @@ namespace BlueLineLSPDFR
         public static int CitationsCount = 0;
         public static int ArrestsCount = 0;
 
+        // Career & Shift Tracking
+        public static int OfficerXP = 0;
+        public static int OfficerCash = 0;
+        public static int ShiftStops = 0;
+        public static int ShiftCitations = 0;
+        public static int ShiftArrests = 0;
+        public static int ShiftCallouts = 0;
+        public static int ShiftPayEarned = 0;
+        private static bool _careerLoaded = false;
+
         public static bool IsOfficerBleeding = false;
         public static int LastOfficerHealth = 200;
         public static float TrafficDensityOverride = -1f;
@@ -131,6 +142,89 @@ namespace BlueLineLSPDFR
         public static PedRecord LastInspectedPed = null;
         public static VehicleRecord LastInspectedVehicle = null;
         public static string LastPursuitSummary = "None";
+
+        private static readonly string[] CareerPaths =
+        {
+            @"scripts\BlueLineLSPDFR\career.txt",
+            @"scripts\career.txt",
+            @"mods\scripthook\scripts\BlueLineLSPDFR\career.txt"
+        };
+
+        public static string GetRankTitle(int xp)
+        {
+            if (xp >= 7000) return "Captain";
+            if (xp >= 4000) return "Lieutenant";
+            if (xp >= 2200) return "Sergeant";
+            if (xp >= 1200) return "Corporal";
+            if (xp >= 600) return "Senior Deputy";
+            if (xp >= 250) return "Deputy II";
+            return "Deputy I";
+        }
+
+        public static void LoadCareer()
+        {
+            if (_careerLoaded) return;
+            _careerLoaded = true;
+            foreach (string path in CareerPaths)
+            {
+                try
+                {
+                    if (!File.Exists(path)) continue;
+                    string[] parts = File.ReadAllText(path).Trim().Split('|');
+                    if (parts.Length >= 2)
+                    {
+                        int xp, cash;
+                        if (int.TryParse(parts[0], out xp)) OfficerXP = Math.Max(0, xp);
+                        if (int.TryParse(parts[1], out cash)) OfficerCash = Math.Max(0, cash);
+                        return;
+                    }
+                }
+                catch { }
+            }
+        }
+
+        public static void SaveCareer()
+        {
+            try
+            {
+                string target = @"scripts\BlueLineLSPDFR\career.txt";
+                if (!Directory.Exists(@"scripts\BlueLineLSPDFR"))
+                {
+                    if (Directory.Exists(@"scripts")) target = @"scripts\career.txt";
+                    else Directory.CreateDirectory(@"scripts\BlueLineLSPDFR");
+                }
+                File.WriteAllText(target, OfficerXP + "|" + OfficerCash);
+            }
+            catch { }
+        }
+
+        public static void ResetShiftStats()
+        {
+            LoadCareer();
+            ShiftStops = 0;
+            ShiftCitations = 0;
+            ShiftArrests = 0;
+            ShiftCallouts = 0;
+            ShiftPayEarned = 0;
+        }
+
+        public static void AwardCareer(int xp, int pay, string reason)
+        {
+            LoadCareer();
+            string oldRank = GetRankTitle(OfficerXP);
+            OfficerXP += xp;
+            OfficerCash += pay;
+            ShiftPayEarned += pay;
+            SaveCareer();
+
+            Notify(string.Format("~g~[+{0} XP | +${1}]~w~ {2}", xp, pay, reason));
+            string newRank = GetRankTitle(OfficerXP);
+            if (newRank != oldRank)
+            {
+                PlayRadioAck();
+                Notify("~y~[PROMOTION!]~w~ Congratulations! Promoted to ~b~" + newRank + "~w~!");
+            }
+        }
 
         public static readonly List<ChargeDef> PenalCode = new List<ChargeDef>
         {
@@ -275,8 +369,21 @@ namespace BlueLineLSPDFR
             int fine = 0; int months = 0;
             foreach (ChargeDef c in report.Charges) { fine += c.BaseFine; months += c.MaxMonths; }
             report.TotalFine = fine; report.TotalMonths = months;
-            if (report.Outcome == ReportOutcome.Citation) CitationsCount++;
-            if (report.Outcome == ReportOutcome.Arrest) ArrestsCount++;
+            if (report.Outcome == ReportOutcome.Citation)
+            {
+                CitationsCount++; ShiftCitations++;
+                AwardCareer(45, 110, "Citation Filed");
+            }
+            else if (report.Outcome == ReportOutcome.Arrest)
+            {
+                ArrestsCount++; ShiftArrests++;
+                AwardCareer(95, 240, "Arrest & Booking");
+            }
+            else
+            {
+                ShiftStops++;
+                AwardCareer(25, 60, "Warning / Contact");
+            }
             Reports.Insert(0, report);
         }
 
