@@ -291,6 +291,7 @@ namespace BlueLineLSPDFR
             {
                 if (!wasOnDuty)
                 {
+                    PoliceData.ResetShiftStats();
                     PoliceData.LastOfficerHealth = player.Health;
                     PoliceData.IsOfficerBleeding = false;
 
@@ -311,7 +312,7 @@ namespace BlueLineLSPDFR
 
                 if (newStatus == DutyStatus.Available)
                 {
-                    PoliceData.Notify("~g~[DISPATCH]~w~ Copy " + PoliceData.Callsign + ", 10-41 Available for calls.");
+                    PoliceData.Notify("~g~[DISPATCH]~w~ Copy " + PoliceData.Callsign + ", 10-41 Available (" + PoliceData.GetRankTitle(PoliceData.OfficerXP) + ").");
                     AiChat.PlayRadioExchange(
                         "duty_1041",
                         "Dispatch, show me Sam forty-four, ten forty-one, available for calls.",
@@ -350,6 +351,7 @@ namespace BlueLineLSPDFR
                 PartnerAndBackup.DismissPartner();
                 Callouts.EndCallout(true);
                 TrafficStopAndALPR.EndTrafficStop(false);
+                if (wasOnDuty) UiRenderer.ShowShiftSummary(11000);
                 PoliceData.Notify("~b~[DISPATCH]~w~ Copy " + PoliceData.Callsign + ", 10-42 End of Patrol.");
                 AiChat.PlayRadioExchange(
                     "duty_1042",
