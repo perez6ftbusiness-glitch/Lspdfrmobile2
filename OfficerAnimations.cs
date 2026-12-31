@@ -6,7 +6,7 @@ using LemonUI.Menus;
 
 namespace BlueLineLSPDFR
 {
-    public enum CopPose { None, HoldVest, HandOnHolster, ShoulderMic, CopStance }
+    public enum CopPose { None, HoldVest, HandsOnBelt, HandOnHolster, ArmsCrossed }
 
     public static class OfficerAnimations
     {
@@ -17,6 +17,7 @@ namespace BlueLineLSPDFR
         private const ulong HASH_SET_PED_MOVEMENT_CLIPSET = 0xAF8A94EDE7712BEF;
         private const ulong HASH_RESET_PED_MOVEMENT_CLIPSET = 0xAA74EC0CB0AAEA2C;
         private const ulong HASH_IS_ENTITY_PLAYING_ANIM = 0x1F0B79228E461EC9;
+        private const ulong HASH_CLEAR_PED_SECONDARY_TASK = 0x176CECF6F920D707;
 
         public static bool DisableIdleCam = true;
         public static bool HolsterAnimEnabled = true;
@@ -26,15 +27,18 @@ namespace BlueLineLSPDFR
 
         private static bool _wasOnDuty = false;
         private static bool _wasInVehicle = false;
+        private static bool _poseCurrentlyActive = false;
+        private static int _stoodStillAtMs = 0;
         private static int _lastIdleCamResetMs = 0;
         private static int _lastPoseMaintainMs = 0;
+        private static int _radioHoldUntilMs = 0;
         private static WeaponHash _lastWeapon = WeaponHash.Unarmed;
         private static int _lastPlayerHandle = 0;
 
         private static int _drawStage = 0;
         private static int _drawNextAtMs = 0;
 
-        private static bool LoadAnim(string dict, int maxWaitMs = 260)
+        private static bool LoadAnim(string dict, int maxWaitMs = 220)
         {
             Function.Call(Hash.REQUEST_ANIM_DICT, dict);
             int start = Game.GameTime;
@@ -60,26 +64,27 @@ namespace BlueLineLSPDFR
 
         private static CopPose RollWeightedPatrolPose()
         {
-            // 65% Hold Vest (preferred default), 20% Hand on Holster, 15% Shoulder Mic
+            // 65% Hold Vest, 20% Hands on Belt, 15% Hand on Holster
             int r = PoliceData.Rng.Next(100);
             if (r < 65) return CopPose.HoldVest;
-            if (r < 85) return CopPose.HandOnHolster;
-            return CopPose.ShoulderMic;
+            if (r < 85) return CopPose.HandsOnBelt;
+            return CopPose.HandOnHolster;
         }
 
         public static void SetPose(CopPose pose, bool silent = false)
         {
             ActivePose = pose;
+            _poseCurrentlyActive = false;
             Ped p = Game.Player.Character;
             if (p == null || !p.Exists() || p.IsDead) return;
 
-            Function.Call(Hash.CLEAR_PED_TASKS, p.Handle);
+            Function.Call((Hash)HASH_CLEAR_PED_SECONDARY_TASK, p.Handle);
             if (pose == CopPose.None)
             {
                 if (!silent) PoliceData.Notify("~y~[Stance]~w~ Pose cleared.");
                 return;
             }
-            ApplyPoseAnim(p, pose);
+            _stoodStillAtMs = Game.GameTime - 1000;
         }
 
         private static void ApplyPoseAnim(Ped p, CopPose pose)
@@ -88,8 +93,18 @@ namespace BlueLineLSPDFR
 
             if (pose == CopPose.HoldVest)
             {
-                if (LoadAnim("move_p_m_zero_rucksack"))
+                // Auto-use Custom Tactical Poses (BlueLine vest-tuck) if installed; otherwise vanilla 2-hand vest straps
+                if (LoadAnim("anim@male@holding_vest_siege_2", 80))
+                    Function.Call(Hash.TASK_PLAY_ANIM, p.Handle, "anim@male@holding_vest_siege_2", "holding_vest_siege_2_clip",
+                        4.0f, -4.0f, -1, 49, 0f, false, false, false);
+                else if (LoadAnim("move_p_m_zero_rucksack"))
                     Function.Call(Hash.TASK_PLAY_ANIM, p.Handle, "move_p_m_zero_rucksack", "idle",
+                        4.0f, -4.0f, -1, 49, 0f, false, false, false);
+            }
+            else if (pose == CopPose.HandsOnBelt)
+            {
+                if (LoadAnim("amb@world_human_cop_idles@male@base"))
+                    Function.Call(Hash.TASK_PLAY_ANIM, p.Handle, "amb@world_human_cop_idles@male@base", "base",
                         4.0f, -4.0f, -1, 49, 0f, false, false, false);
             }
             else if (pose == CopPose.HandOnHolster)
@@ -98,18 +113,27 @@ namespace BlueLineLSPDFR
                     Function.Call(Hash.TASK_PLAY_ANIM, p.Handle, "move_m@intimidation@cop@unarmed", "idle",
                         4.0f, -4.0f, -1, 49, 0f, false, false, false);
             }
-            else if (pose == CopPose.ShoulderMic)
+            else if (pose == CopPose.ArmsCrossed)
             {
-                if (LoadAnim("random@arrests"))
-                    Function.Call(Hash.TASK_PLAY_ANIM, p.Handle, "random@arrests", "radio_chatter",
+                if (LoadAnim("anim@heists@heist_corona@single_team"))
+                    Function.Call(Hash.TASK_PLAY_ANIM, p.Handle, "anim@heists@heist_corona@single_team", "single_team_loop_boss",
                         4.0f, -4.0f, -1, 49, 0f, false, false, false);
             }
-            else if (pose == CopPose.CopStance)
-            {
-                if (LoadAnim("amb@world_human_cop_idles@male@idle_a"))
-                    Function.Call(Hash.TASK_PLAY_ANIM, p.Handle, "amb@world_human_cop_idles@male@idle_a", "idle_a",
-                        4.0f, -4.0f, -1, 49, 0f, false, false, false);
-            }
+            _poseCurrentlyActive = true;
+        }
+
+        private static bool IsPoseAnimPlaying(Ped p, CopPose pose)
+        {
+            if (pose == CopPose.HoldVest)
+                return IsPlaying(p, "anim@male@holding_vest_siege_2", "holding_vest_siege_2_clip")
+                    || IsPlaying(p, "move_p_m_zero_rucksack", "idle");
+            if (pose == CopPose.HandsOnBelt)
+                return IsPlaying(p, "amb@world_human_cop_idles@male@base", "base");
+            if (pose == CopPose.HandOnHolster)
+                return IsPlaying(p, "move_m@intimidation@cop@unarmed", "idle");
+            if (pose == CopPose.ArmsCrossed)
+                return IsPlaying(p, "anim@heists@heist_corona@single_team", "single_team_loop_boss");
+            return false;
         }
 
         public static void ApplyWalkStyle(string clipset, bool silent = false)
@@ -143,7 +167,7 @@ namespace BlueLineLSPDFR
             Ped p = Game.Player.Character;
             if (p == null || !p.Exists()) return;
 
-            // 1. Auto-enable cop walk & weighted random pose when clocking IN (10-41), reset on clock OUT (10-42)
+            // 1. Auto-enable cop walk & weighted pose on 10-41, reset on 10-42
             if (PoliceData.OnDuty && !_wasOnDuty)
             {
                 _wasOnDuty = true;
@@ -177,21 +201,35 @@ namespace BlueLineLSPDFR
             }
 
             bool inVeh = p.IsInVehicle();
-            // Roll fresh pose (preferring Hold Vest) each time you step out of cruiser on duty
             if (_wasInVehicle && !inVeh && PoliceData.OnDuty && AutoRandomizeOnDuty)
             {
                 ActivePose = RollWeightedPatrolPose();
+                _stoodStillAtMs = now;
             }
             _wasInVehicle = inVeh;
+
+            // 3. Key up shoulder radio mic whenever talking to Dispatch!
+            if (AiChat.TriggerOfficerRadioAnim)
+            {
+                AiChat.TriggerOfficerRadioAnim = false;
+                if (!inVeh && !p.IsDead && !p.IsInCombat && LoadAnim("random@arrests", 180))
+                {
+                    _poseCurrentlyActive = false;
+                    _radioHoldUntilMs = now + 2600;
+                    Function.Call(Hash.TASK_PLAY_ANIM, p.Handle, "random@arrests", "generic_radio_chatter",
+                        5.0f, -5.0f, 2400, 49, 0f, false, false, false);
+                }
+            }
 
             if (p.IsDead || inVeh)
             {
                 _drawStage = 0;
+                _poseCurrentlyActive = false;
                 _lastWeapon = p.Weapons.Current != null ? p.Weapons.Current.Hash : WeaponHash.Unarmed;
                 return;
             }
 
-            // 3. Non-blocking Cop Holster / Draw animation on sidearm switch
+            // 4. Non-blocking Cop Holster / Draw animation on sidearm switch
             WeaponHash curWep = p.Weapons.Current != null ? p.Weapons.Current.Hash : WeaponHash.Unarmed;
             if (HolsterAnimEnabled)
             {
@@ -217,6 +255,7 @@ namespace BlueLineLSPDFR
 
                     if (!wasSide && nowSide && !p.IsShooting)
                     {
+                        _poseCurrentlyActive = false;
                         if (LoadAnim("reaction@intimidation@cop@unarmed", 150))
                         {
                             Function.Call(Hash.TASK_PLAY_ANIM, p.Handle, "reaction@intimidation@cop@unarmed", "intro",
@@ -227,6 +266,7 @@ namespace BlueLineLSPDFR
                     }
                     else if (wasSide && curWep == WeaponHash.Unarmed)
                     {
+                        _poseCurrentlyActive = false;
                         if (LoadAnim("rcmjosh4", 150))
                         {
                             Function.Call(Hash.TASK_PLAY_ANIM, p.Handle, "rcmjosh4", "josh_leadout_cop2",
@@ -239,33 +279,46 @@ namespace BlueLineLSPDFR
             }
             _lastWeapon = curWep;
 
-            // 4. Maintain active upper-body pose while patrolling unarmed
-            if (ActivePose != CopPose.None && _drawStage == 0 && curWep == WeaponHash.Unarmed && now - _lastPoseMaintainMs >= 850)
+            // 5. IDLE-ONLY Pose: drop pose immediately when moving; apply only after standing still!
+            bool isMoving = p.Velocity.Length() > 0.25f
+                || PoliceData.IsControlPressed(Control.MoveUpDown)
+                || PoliceData.IsControlPressed(Control.MoveLeftRight)
+                || PoliceData.IsControlPressed(Control.Sprint)
+                || PoliceData.IsControlPressed(Control.Jump);
+
+            bool busy = isMoving || curWep != WeaponHash.Unarmed || _drawStage != 0
+                || now < _radioHoldUntilMs || p.IsInCombat || p.IsShooting || p.IsRagdoll || p.IsClimbing;
+
+            if (busy)
+            {
+                _stoodStillAtMs = now;
+                if (_poseCurrentlyActive && isMoving)
+                {
+                    _poseCurrentlyActive = false;
+                    Function.Call((Hash)HASH_CLEAR_PED_SECONDARY_TASK, p.Handle);
+                }
+                return;
+            }
+
+            if (ActivePose != CopPose.None && now - _stoodStillAtMs >= 900 && now - _lastPoseMaintainMs >= 700)
             {
                 _lastPoseMaintainMs = now;
-                if (!p.IsInCombat && !p.IsRagdoll && !p.IsClimbing && !p.IsJumping)
-                {
-                    bool playing = (ActivePose == CopPose.HoldVest && IsPlaying(p, "move_p_m_zero_rucksack", "idle"))
-                        || (ActivePose == CopPose.HandOnHolster && IsPlaying(p, "move_m@intimidation@cop@unarmed", "idle"))
-                        || (ActivePose == CopPose.ShoulderMic && IsPlaying(p, "random@arrests", "radio_chatter"))
-                        || (ActivePose == CopPose.CopStance && IsPlaying(p, "amb@world_human_cop_idles@male@idle_a", "idle_a"));
-                    if (!playing)
-                        ApplyPoseAnim(p, ActivePose);
-                }
+                if (!IsPoseAnimPlaying(p, ActivePose))
+                    ApplyPoseAnim(p, ActivePose);
             }
         }
 
         public static NativeMenu BuildMenu(ObjectPool pool)
         {
-            NativeMenu menu = new NativeMenu("Animations & Stance", "Auto on 10-41 | Custom Overrides");
+            NativeMenu menu = new NativeMenu("Animations & Stance", "Idle-Only Poses | Auto on 10-41");
             pool.Add(menu);
 
-            NativeCheckboxItem autoChk = new NativeCheckboxItem("Auto Pose & Walk on 10-41", "Defaults to Hold Vest + randomizes on foot.", AutoRandomizeOnDuty);
+            NativeCheckboxItem autoChk = new NativeCheckboxItem("Auto Pose & Walk on 10-41", "Defaults to Hold Vest + randomizes when idle.", AutoRandomizeOnDuty);
             autoChk.CheckboxChanged += (s, e) => AutoRandomizeOnDuty = autoChk.Checked;
             menu.Add(autoChk);
 
-            NativeListItem<string> poseList = new NativeListItem<string>("Switch Pose Now", "Hold Vest, Hand on Holster, or Mic.",
-                new string[] { "None (Normal)", "Hold Tactical Vest", "Hand on Holster", "Shoulder Radio Mic", "Authoritative Cop Stance" });
+            NativeListItem<string> poseList = new NativeListItem<string>("Idle Pose (When Still)", "Hold Vest, Hands on Belt, Holster, or Crossed.",
+                new string[] { "None (Normal)", "Hold Vest Straps", "Hands on Front Belt", "Hand on Holster", "Arms Crossed" });
             poseList.Activated += (s, e) => SetPose((CopPose)poseList.SelectedIndex);
             menu.Add(poseList);
 
