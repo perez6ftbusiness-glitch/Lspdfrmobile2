@@ -100,8 +100,9 @@ namespace BlueLineLSPDFR
         };
 
         public static bool RadioVoiceEnabled = true;
-        public static bool PedVoiceTtsEnabled = false; // Optional: uses ~10/day free TTS quota when ON
+        public static bool PedVoiceTtsEnabled = false;
         public static bool SuppressRadio = false;
+        public static volatile bool TriggerOfficerRadioAnim = false;
 
         private static readonly object _lock = new object();
         private static bool _requestInFlight = false;
@@ -311,7 +312,9 @@ namespace BlueLineLSPDFR
         public static void PlayRadioExchange(string cacheKeyPrefix, string officerSpoken, string dispatchSpoken,
             string officerHud, string dispatchHud, bool useCache = true)
         {
-            if (!RadioVoiceEnabled || SuppressRadio) return;
+            if (SuppressRadio) return;
+            TriggerOfficerRadioAnim = true; // Raise hand to shoulder mic every time officer talks to Dispatch!
+            if (!RadioVoiceEnabled) return;
             if (string.IsNullOrEmpty(LoadApiKey())) return;
 
             EnsureRadioWorker();
@@ -387,7 +390,7 @@ namespace BlueLineLSPDFR
                     VoiceName = isFemale ? "Aoede" : "Puck",
                     UseCache = false,
                     ShowHud = false,
-                    ApplyRadioFilter = false // Clear natural voice for in-person peds!
+                    ApplyRadioFilter = false
                 });
             }
             _radioWake.Set();
@@ -427,10 +430,10 @@ namespace BlueLineLSPDFR
                     }
                     else if (err != null && err.Contains("429"))
                     {
-                        lock (_lock) { _pendingNotify = "~y~[Radio]~w~ Free TTS daily/min limit hit after " + built + " clips. Try remaining later."; }
+                        lock (_lock) { _pendingNotify = "~y~[Radio]~w~ Free TTS limit hit after " + built + " clips. Try remaining later."; }
                         break;
                     }
-                    Thread.Sleep(21000); // 21s spacing stays under 3 RPM free-tier limit!
+                    Thread.Sleep(21000);
                 }
                 _preCaching = false;
                 if (built > 0) lock (_lock) { _pendingNotify = "~g~[Radio]~w~ Cached " + built + " instant voice clips!"; }
@@ -933,7 +936,7 @@ namespace BlueLineLSPDFR
         {
             byte[] res = CallGeminiTts(key, TTS_MODEL_PRIMARY, spokenText, voiceName, radioFilter, out error);
             if (res != null) return res;
-            if (error != null && error.Contains("429")) return null; // Don't double-burn quota on rate limit
+            if (error != null && error.Contains("429")) return null;
             string err2;
             byte[] res2 = CallGeminiTts(key, TTS_MODEL_FALLBACK, spokenText, voiceName, radioFilter, out err2);
             if (res2 != null) { error = null; return res2; }
