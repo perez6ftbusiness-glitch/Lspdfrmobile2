@@ -30,6 +30,33 @@ namespace BlueLineLSPDFR
         [DllImport("winmm.dll")]
         private static extern int waveOutClose(IntPtr hWaveOut);
 
+        [DllImport("winmm.dll")]
+        private static extern int waveInGetNumDevs();
+
+        [DllImport("winmm.dll")]
+        private static extern int waveInOpen(out IntPtr hWaveIn, int uDeviceID, ref WAVEFORMATEX lpFormat, IntPtr dwCallback, IntPtr dwInstance, uint dwFlags);
+
+        [DllImport("winmm.dll")]
+        private static extern int waveInPrepareHeader(IntPtr hWaveIn, IntPtr lpWaveInHdr, int uSize);
+
+        [DllImport("winmm.dll")]
+        private static extern int waveInAddBuffer(IntPtr hWaveIn, IntPtr lpWaveInHdr, int uSize);
+
+        [DllImport("winmm.dll")]
+        private static extern int waveInStart(IntPtr hWaveIn);
+
+        [DllImport("winmm.dll")]
+        private static extern int waveInStop(IntPtr hWaveIn);
+
+        [DllImport("winmm.dll")]
+        private static extern int waveInReset(IntPtr hWaveIn);
+
+        [DllImport("winmm.dll")]
+        private static extern int waveInUnprepareHeader(IntPtr hWaveIn, IntPtr lpWaveInHdr, int uSize);
+
+        [DllImport("winmm.dll")]
+        private static extern int waveInClose(IntPtr hWaveIn);
+
         [StructLayout(LayoutKind.Sequential)]
         private struct WAVEFORMATEX
         {
@@ -107,6 +134,7 @@ namespace BlueLineLSPDFR
         private static readonly object _lock = new object();
         private static bool _requestInFlight = false;
         private static bool _preCaching = false;
+        private static bool _micTesting = false;
         private static bool _keyboardOpen = false;
         private static Ped _activeKeyboardPed = null;
         private static Ped _lastSpokenPed = null;
@@ -170,6 +198,183 @@ namespace BlueLineLSPDFR
             }
             catch { }
             return dir;
+        }
+
+        public static void TestMicWaveIn()
+        {
+            if (_micTesting) { PoliceData.Notify("~y~[Mic Test]~w~ Already recording..."); return; }
+            _micTesting = true;
+            TriggerOfficerRadioAnim = true;
+            ShowDialogueCard("Speak into your iPad mic for 3 seconds!", "Mic Test", "~y~", "Recording now...", 5000);
+
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                int devs = -1;
+                int openRes = -1;
+                int usedRate = 0;
+                int startRes = -1;
+                int recorded = 0;
+                int peak = 0;
+                byte[] wavBytes = null;
+                string extraErr = "";
+
+                try
+                {
+                    devs = waveInGetNumDevs();
+                    IntPtr hWi = IntPtr.Zero;
+                    int[] rates = { 16000, 24000, 44100 };
+
+                    foreach (int rate in rates)
+                    {
+                        WAVEFORMATEX fmt = new WAVEFORMATEX
+                        {
+                            wFormatTag = 1,
+                            nChannels = 1,
+                            nSamplesPerSec = (uint)rate,
+                            nAvgBytesPerSec = (uint)(rate * 2),
+                            nBlockAlign = 2,
+                            wBitsPerSample = 16,
+                            cbSize = 0
+                        };
+                        openRes = waveInOpen(out hWi, -1, ref fmt, IntPtr.Zero, IntPtr.Zero, 0);
+                        if (openRes == 0 && hWi != IntPtr.Zero)
+                        {
+                            usedRate = rate;
+                            break;
+                        }
+                    }
+
+                    if (openRes == 0 && hWi != IntPtr.Zero && usedRate > 0)
+                    {
+                        int bufLen = usedRate * 2 * 3; // 3 seconds
+                        byte[] pcm = new byte[bufLen];
+                        GCHandle pcmPin = GCHandle.Alloc(pcm, GCHandleType.Pinned);
+                        IntPtr pHdr = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(WAVEHDR)));
+                        try
+                        {
+                            WAVEHDR hdr = new WAVEHDR
+                            {
+                                lpData = pcmPin.AddrOfPinnedObject(),
+                                dwBufferLength = (uint)bufLen,
+                                dwBytesRecorded = 0,
+                                dwFlags = 0,
+                                dwLoops = 0
+                            };
+                            Marshal.StructureToPtr(hdr, pHdr, false);
+
+                            int prep = waveInPrepareHeader(hWi, pHdr, Marshal.SizeOf(typeof(WAVEHDR)));
+                            int add = prep == 0 ? waveInAddBuffer(hWi, pHdr, Marshal.SizeOf(typeof(WAVEHDR))) : prep;
+                            startRes = add == 0 ? waveInStart(hWi) : add;
+
+                            if (startRes == 0)
+                                Thread.Sleep(3100);
+
+                            waveInStop(hWi);
+                            waveInReset(hWi);
+
+                            WAVEHDR hdrBack = (WAVEHDR)Marshal.PtrToStructure(pHdr, typeof(WAVEHDR));
+                            recorded = (int)Math.Min((uint)bufLen, hdrBack.dwBytesRecorded);
+                            waveInUnprepareHeader(hWi, pHdr, Marshal.SizeOf(typeof(WAVEHDR)));
+
+                            if (recorded > 100)
+                            {
+                                byte[] trimPcm = new byte[recorded];
+                                Buffer.BlockCopy(pcm, 0, trimPcm, 0, recorded);
+                                for (int i = 0; i + 1 < recorded; i += 2)
+                                {
+                                    int sample = Math.Abs((int)BitConverter.ToInt16(trimPcm, i));
+                                    if (sample > peak) peak = sample;
+                                }
+                                wavBytes = BuildWavFromPcm(trimPcm, usedRate);
+                                try { File.WriteAllBytes(Path.Combine(GetCacheDir(), "test_mic.wav"), wavBytes); } catch { }
+                            }
+                        }
+                        finally
+                        {
+                            try { waveInClose(hWi); } catch { }
+                            try { Marshal.FreeHGlobal(pHdr); } catch { }
+                            try { pcmPin.Free(); } catch { }
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    extraErr = ex.Message;
+                }
+
+                string debugLine = string.Format("devs={0} open={1}({2}Hz) start={3} bytes={4} peak={5}",
+                    devs, openRes, usedRate, startRes, recorded, peak);
+                if (!string.IsNullOrEmpty(extraErr)) debugLine += " err=" + extraErr;
+
+                lock (_lock)
+                {
+                    _pendingNotify = "~b~[Mic Debug]~w~ " + debugLine;
+                    _pendingHudOff = "Mic Test: " + debugLine;
+                    _pendingHudSpk = "Mic Status";
+                    _pendingHudClr = peak > 200 ? "~g~" : "~y~";
+                    _pendingHudTxt = peak > 200 ? "Voice detected! Sending to Gemini..." : "No loud voice captured yet.";
+                }
+
+                if (wavBytes != null && peak > 200)
+                {
+                    string key = LoadApiKey();
+                    if (!string.IsNullOrEmpty(key))
+                    {
+                        string gErr;
+                        string heard = CallGeminiAudioTranscribe(key, wavBytes, out gErr);
+                        lock (_lock)
+                        {
+                            _pendingHudOff = "iPad Mic (" + usedRate + "Hz, peak " + peak + ")";
+                            _pendingHudSpk = "Gemini Heard";
+                            _pendingHudClr = heard != null ? "~g~" : "~r~";
+                            _pendingHudTxt = heard ?? ("Error: " + gErr);
+                        }
+                    }
+                }
+
+                _micTesting = false;
+            });
+        }
+
+        private static string CallGeminiAudioTranscribe(string key, byte[] wavBytes, out string error)
+        {
+            error = null;
+            try
+            {
+                ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072 | SecurityProtocolType.Tls12;
+                string url = "https://generativelanguage.googleapis.com/v1beta/models/" + DEFAULT_MODEL + ":generateContent";
+                HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
+                req.Method = "POST";
+                req.ContentType = "application/json";
+                req.Headers.Add("x-goog-api-key", key);
+                req.Timeout = 15000;
+                req.ReadWriteTimeout = 15000;
+
+                string b64 = Convert.ToBase64String(wavBytes);
+                string body = "{\"contents\":[{\"parts\":["
+                    + "{\"text\":\"Transcribe exactly what the speaker said in plain text. If only silence/static, reply SILENT.\"},"
+                    + "{\"inlineData\":{\"mimeType\":\"audio/wav\",\"data\":\"" + b64 + "\"}}"
+                    + "]}],\"generationConfig\":{\"maxOutputTokens\":60,\"temperature\":0.1}}";
+
+                byte[] bytes = Encoding.UTF8.GetBytes(body);
+                req.ContentLength = bytes.Length;
+                using (Stream rs = req.GetRequestStream())
+                    rs.Write(bytes, 0, bytes.Length);
+
+                using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
+                using (StreamReader sr = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
+                {
+                    string json = sr.ReadToEnd();
+                    string txt = ExtractFirstTextFromGeminiJson(json);
+                    if (string.IsNullOrEmpty(txt)) { error = "Empty transcript"; return null; }
+                    return txt.Trim();
+                }
+            }
+            catch (Exception ex)
+            {
+                error = ex.Message;
+                return null;
+            }
         }
 
         private static void EnsureRadioWorker()
@@ -313,7 +518,7 @@ namespace BlueLineLSPDFR
             string officerHud, string dispatchHud, bool useCache = true)
         {
             if (SuppressRadio) return;
-            TriggerOfficerRadioAnim = true; // Raise hand to shoulder mic every time officer talks to Dispatch!
+            TriggerOfficerRadioAnim = true;
             if (!RadioVoiceEnabled) return;
             if (string.IsNullOrEmpty(LoadApiKey())) return;
 
@@ -1246,10 +1451,14 @@ namespace BlueLineLSPDFR
 
         public static NativeMenu BuildMenu(ObjectPool pool)
         {
-            NativeMenu menu = new NativeMenu("AI RP Chat", "Live Gemini Dialogue & Radio");
+            NativeMenu menu = new NativeMenu("AI RP Chat", "Live Gemini Dialogue & Mic Test");
             pool.Add(menu);
 
-            NativeCheckboxItem pedVoiceToggle = new NativeCheckboxItem("AI Ped Voice (Uses TTS Quota)", "Speaks ped replies out loud (~10/day free limit!).", PedVoiceTtsEnabled);
+            NativeItem testMicBtn = new NativeItem("~g~Test iPad Mic (waveIn 3s)", "Tests if BlackPort records your mic.");
+            testMicBtn.Activated += (s, e) => { menu.Visible = false; TestMicWaveIn(); };
+            menu.Add(testMicBtn);
+
+            NativeCheckboxItem pedVoiceToggle = new NativeCheckboxItem("AI Ped Voice (Uses TTS Quota)", "Speaks ped replies (~10/day free limit).", PedVoiceTtsEnabled);
             pedVoiceToggle.CheckboxChanged += (s, e) => PedVoiceTtsEnabled = pedVoiceToggle.Checked;
             menu.Add(pedVoiceToggle);
 
