@@ -67,6 +67,7 @@ namespace BlueLineLSPDFR
             public string HudText;
             public string HudOfficer;
             public bool ShowHud = true;
+            public bool ApplyRadioFilter = true;
         }
 
         private const ulong HASH_PLAY_AMBIENT_SPEECH = 0x8E04FEDD28D42462;
@@ -99,6 +100,7 @@ namespace BlueLineLSPDFR
         };
 
         public static bool RadioVoiceEnabled = true;
+        public static bool PedVoiceTtsEnabled = false; // Optional: uses ~10/day free TTS quota when ON
         public static bool SuppressRadio = false;
 
         private static readonly object _lock = new object();
@@ -210,7 +212,7 @@ namespace BlueLineLSPDFR
                     else
                     {
                         string err;
-                        wav = CallGeminiTtsWithFallback(key, job.SpokenText, job.VoiceName, out err);
+                        wav = CallGeminiTtsWithFallback(key, job.SpokenText, job.VoiceName, job.ApplyRadioFilter, out err);
                         if (wav != null)
                         {
                             try { File.WriteAllBytes(filePath, wav); } catch { }
@@ -369,36 +371,46 @@ namespace BlueLineLSPDFR
             _radioWake.Set();
         }
 
+        private static void EnqueuePedVoice(bool isFemale, string spokenText)
+        {
+            if (!PedVoiceTtsEnabled || string.IsNullOrEmpty(spokenText)) return;
+            if (string.IsNullOrEmpty(LoadApiKey())) return;
+
+            EnsureRadioWorker();
+            lock (_lock)
+            {
+                if (_radioQueue.Count > 2) return;
+                _radioQueue.Enqueue(new RadioJob
+                {
+                    CacheKey = "last_ped_reply",
+                    SpokenText = spokenText,
+                    VoiceName = isFemale ? "Aoede" : "Puck",
+                    UseCache = false,
+                    ShowHud = false,
+                    ApplyRadioFilter = false // Clear natural voice for in-person peds!
+                });
+            }
+            _radioWake.Set();
+        }
+
         public static void PreCacheRadioVoices()
         {
             string key = LoadApiKey();
             if (string.IsNullOrEmpty(key)) { PoliceData.Notify("~r~[Radio]~w~ Missing gemini_key.txt"); return; }
             if (_preCaching) { PoliceData.Notify("~y~[Radio]~w~ Already caching voices..."); return; }
             _preCaching = true;
-            PoliceData.Notify("~b~[Radio]~w~ Caching core radio voices in background (no lag)...");
+            PoliceData.Notify("~b~[Radio]~w~ Caching core clips slowly (respecting 3/min free limit)...");
 
             ThreadPool.QueueUserWorkItem(_ =>
             {
                 string[,] clips =
                 {
-                    { "fallback_ack", "Kore", "Copy Sam forty-four, ten-four." },
                     { "fallback_callout", "Kore", "Attention Sam forty-four, check your dispatch terminal for a new nine-one-one call." },
+                    { "fallback_ack", "Kore", "Copy Sam forty-four, ten-four." },
                     { "duty_1041_off", "Charon", "Dispatch, show me Sam forty-four, ten forty-one, available for calls." },
                     { "duty_1041_disp", "Kore", "Copy Sam forty-four, showing you ten forty-one, available." },
-                    { "duty_1006_off", "Charon", "Dispatch, show me Sam forty-four, ten-six, busy." },
-                    { "duty_1006_disp", "Kore", "Copy Sam forty-four, showing you busy." },
-                    { "duty_1007_off", "Charon", "Dispatch, show me Sam forty-four, ten-seven, unavailable." },
-                    { "duty_1007_disp", "Kore", "Copy Sam forty-four, showing you unavailable." },
-                    { "duty_1042_off", "Charon", "Dispatch, show me Sam forty-four, ten forty-two, end of patrol." },
-                    { "duty_1042_disp", "Kore", "Copy Sam forty-four, showing you ten forty-two. Stay safe." },
-                    { "bk_lspd_2_off", "Charon", "Dispatch, Sam forty-four, send a Code Two unit to back me up." },
-                    { "bk_lspd_2_disp", "Kore", "Copy Sam forty-four, LSPD unit responding Code Two." },
-                    { "bk_lspd_3_off", "Charon", "Dispatch, Sam forty-four, requesting Code Three backup to my location!" },
                     { "bk_lspd_3_disp", "Kore", "Copy Sam forty-four, LSPD unit en route Code Three." },
-                    { "pursuit_99_off", "Charon", "Dispatch, Sam forty-four, suspect is fleeing, I'm in pursuit!" },
-                    { "pursuit_99_disp", "Kore", "Copy Sam forty-four, all units be advised, pursuit in progress!" },
-                    { "callout_code4_off", "Charon", "Dispatch, Sam forty-four, scene is Code Four, back available." },
-                    { "callout_code4_disp", "Kore", "Copy Sam forty-four, showing you Code Four." }
+                    { "pursuit_99_disp", "Kore", "Copy Sam forty-four, all units be advised, pursuit in progress!" }
                 };
 
                 string dir = GetCacheDir();
@@ -408,15 +420,20 @@ namespace BlueLineLSPDFR
                     string path = Path.Combine(dir, clips[i, 0] + ".wav");
                     if (File.Exists(path)) continue;
                     string err;
-                    byte[] wav = CallGeminiTtsWithFallback(key, clips[i, 2], clips[i, 1], out err);
+                    byte[] wav = CallGeminiTtsWithFallback(key, clips[i, 2], clips[i, 1], true, out err);
                     if (wav != null)
                     {
                         try { File.WriteAllBytes(path, wav); built++; } catch { }
                     }
-                    Thread.Sleep(1600);
+                    else if (err != null && err.Contains("429"))
+                    {
+                        lock (_lock) { _pendingNotify = "~y~[Radio]~w~ Free TTS daily/min limit hit after " + built + " clips. Try remaining later."; }
+                        break;
+                    }
+                    Thread.Sleep(21000); // 21s spacing stays under 3 RPM free-tier limit!
                 }
                 _preCaching = false;
-                lock (_lock) { _pendingNotify = "~g~[Radio]~w~ Cached " + built + " instant voice clips!"; }
+                if (built > 0) lock (_lock) { _pendingNotify = "~g~[Radio]~w~ Cached " + built + " instant voice clips!"; }
             });
         }
 
@@ -833,7 +850,11 @@ namespace BlueLineLSPDFR
             string color = mood == "ANGRY" ? "~r~" : (mood == "SCARED" || mood == "NERVOUS" ? "~y~" : "~g~");
 
             ShowDialogueCard(question ?? "", rec.FullName, color, clean, 11000);
-            PlayMoodVoice(target, mood);
+
+            if (PedVoiceTtsEnabled)
+                EnqueuePedVoice(rec.Gender == "Female", clean);
+            else
+                PlayMoodVoice(target, mood);
 
             if (!string.IsNullOrEmpty(question) && IsAskingForId(question) && action != "FLEE" && action != "FIGHT" && mood != "ANGRY")
             {
@@ -908,18 +929,19 @@ namespace BlueLineLSPDFR
             }
         }
 
-        private static byte[] CallGeminiTtsWithFallback(string key, string spokenText, string voiceName, out string error)
+        private static byte[] CallGeminiTtsWithFallback(string key, string spokenText, string voiceName, bool radioFilter, out string error)
         {
-            byte[] res = CallGeminiTts(key, TTS_MODEL_PRIMARY, spokenText, voiceName, out error);
+            byte[] res = CallGeminiTts(key, TTS_MODEL_PRIMARY, spokenText, voiceName, radioFilter, out error);
             if (res != null) return res;
+            if (error != null && error.Contains("429")) return null; // Don't double-burn quota on rate limit
             string err2;
-            byte[] res2 = CallGeminiTts(key, TTS_MODEL_FALLBACK, spokenText, voiceName, out err2);
+            byte[] res2 = CallGeminiTts(key, TTS_MODEL_FALLBACK, spokenText, voiceName, radioFilter, out err2);
             if (res2 != null) { error = null; return res2; }
             error = err2 ?? error;
             return null;
         }
 
-        private static byte[] CallGeminiTts(string key, string model, string spokenText, string voiceName, out string error)
+        private static byte[] CallGeminiTts(string key, string model, string spokenText, string voiceName, bool radioFilter, out string error)
         {
             error = null;
             try
@@ -959,8 +981,8 @@ namespace BlueLineLSPDFR
                     if (rawPcm.Length >= 4 && rawPcm[0] == 'R' && rawPcm[1] == 'I' && rawPcm[2] == 'F' && rawPcm[3] == 'F')
                         return rawPcm;
 
-                    byte[] filtered = ApplyPoliceRadioFilter(rawPcm, 24000);
-                    return BuildWavFromPcm(filtered, 24000);
+                    byte[] processed = radioFilter ? ApplyPoliceRadioFilter(rawPcm, 24000) : rawPcm;
+                    return BuildWavFromPcm(processed, 24000);
                 }
             }
             catch (WebException wex)
@@ -1224,11 +1246,15 @@ namespace BlueLineLSPDFR
             NativeMenu menu = new NativeMenu("AI RP Chat", "Live Gemini Dialogue & Radio");
             pool.Add(menu);
 
+            NativeCheckboxItem pedVoiceToggle = new NativeCheckboxItem("AI Ped Voice (Uses TTS Quota)", "Speaks ped replies out loud (~10/day free limit!).", PedVoiceTtsEnabled);
+            pedVoiceToggle.CheckboxChanged += (s, e) => PedVoiceTtsEnabled = pedVoiceToggle.Checked;
+            menu.Add(pedVoiceToggle);
+
             NativeCheckboxItem radioToggle = new NativeCheckboxItem("Radio Voice (Officer/Dispatch)", "AI voice radio for duty, backup & calls.", RadioVoiceEnabled);
             radioToggle.CheckboxChanged += (s, e) => RadioVoiceEnabled = radioToggle.Checked;
             menu.Add(radioToggle);
 
-            NativeItem preCacheBtn = new NativeItem("~b~Pre-Cache Radio Voices", "Caches duty/backup audio so zero delay.");
+            NativeItem preCacheBtn = new NativeItem("~b~Pre-Cache 6 Core Radio Clips", "Takes ~2 min quietly (respects 3/min limit).");
             preCacheBtn.Activated += (s, e) => PreCacheRadioVoices();
             menu.Add(preCacheBtn);
 
@@ -1261,11 +1287,11 @@ namespace BlueLineLSPDFR
                 menu.Add(qi);
             }
 
-            NativeItem suspectShortcut = new NativeItem("~y~→ Cuff / Search / Arrest", "Open Suspect & Evidence actions.");
+            NativeItem suspectShortcut = new NativeItem("~y~> Cuff / Search / Arrest", "Open Suspect & Evidence actions.");
             suspectShortcut.Activated += (s, e) => { menu.Visible = false; if (OpenSuspectMenuAction != null) OpenSuspectMenuAction(); };
             menu.Add(suspectShortcut);
 
-            NativeItem stopShortcut = new NativeItem("~b~→ Traffic Stop Actions", "DUI test, Felony Stop, Search, Clear.");
+            NativeItem stopShortcut = new NativeItem("~b~> Traffic Stop Actions", "DUI test, Felony Stop, Search, Clear.");
             stopShortcut.Activated += (s, e) => { menu.Visible = false; if (OpenStopMenuAction != null) OpenStopMenuAction(); };
             menu.Add(stopShortcut);
 
