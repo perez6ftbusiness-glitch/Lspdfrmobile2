@@ -71,7 +71,6 @@ namespace BlueLineLSPDFR
             _calloutMenu.Parent = _mainMenu;
             _aiChatMenu.Parent = _mainMenu;
 
-            // Department color-coded banners & clean positioning away from iPad buttons
             StyleMenu(_mainMenu, Color.FromArgb(245, 14, 22, 38));
             StyleMenu(_dutyMenu, Color.FromArgb(245, 22, 62, 132));
             StyleMenu(DutyAndTrunk.ArmoryMenu, Color.FromArgb(245, 128, 28, 32));
@@ -84,7 +83,6 @@ namespace BlueLineLSPDFR
             StyleMenu(_calloutMenu, Color.FromArgb(245, 14, 96, 108));
             StyleMenu(_aiChatMenu, Color.FromArgb(245, 18, 102, 64));
 
-            // --- QUICK PATROL CONTROLS RIGHT ON TOP MENU ---
             NativeListItem<string> quickStatus = new NativeListItem<string>("~b~Status", "Switch Available, Busy, Unavailable, or Off Duty.",
                 new string[] { "10-41 Available", "10-6 Busy", "10-7 Unavail", "10-42 Off Duty" });
             quickStatus.Activated += (s, e) =>
@@ -112,12 +110,11 @@ namespace BlueLineLSPDFR
             };
             _mainMenu.Add(mdtItem);
 
-            // --- DEPARTMENT SUBMENUS ---
             LinkSubmenu("~b~» Duty & Station HQ", "Status, Station Staff, Armory, Garage & Cells", _dutyMenu);
             LinkSubmenu("~y~» Traffic Stop & DUI", "Lights/Siren, Stops, Breathalyzer & Photo ID", _stopMenu);
             LinkSubmenu("~o~» Suspect & Medical", "Cuff, Escort, Search, Red Medic Bag & Load", _suspectMenu);
             LinkSubmenu("~r~» Backup & Tactical", "Code 2/3, Sheriff, SWAT, K9, Air-1, EMS, Tow", _backupMenu);
-            LinkSubmenu("~b~» 911 Dispatch & RP", "14 Realistic RP Callouts, Witnesses & De-escalate", _calloutMenu);
+            LinkSubmenu("~b~» 911 Dispatch & RP", "18 Realistic RP Callouts, Witnesses & De-escalate", _calloutMenu);
             LinkSubmenu("~g~» AI RP Chat & Voice", "Gemini live dialogue, voice cache & test", _aiChatMenu);
             LinkSubmenu("~w~» Wardrobe & Fleet", "EUP Sheriff outfits & 4 add-on patrol cars", _wardrobeMenu);
         }
@@ -151,6 +148,9 @@ namespace BlueLineLSPDFR
             _pool.Process();
             VulcanMDT.Process();
 
+            // Run live Touch Control Dock, Cruise Control, Radar & Speedometer every frame
+            QuickTouchAndRadar.Tick();
+
             if (!VulcanMDT.IsVisible)
             {
                 Ped pl = Game.Player.Character;
@@ -171,6 +171,12 @@ namespace BlueLineLSPDFR
                     TrafficStopAndALPR.LastAlprLevel);
 
                 AiChat.DrawDialogueHud();
+
+                // Draw top-right Quick Touch buttons & speedometer HUD
+                if (!IsAnyMenuOpen())
+                {
+                    QuickTouchAndRadar.Draw();
+                }
             }
 
             if (PoliceData.TrafficDensityOverride >= 0f)
@@ -503,6 +509,10 @@ namespace BlueLineLSPDFR
             PartnerAndBackup.DismissAllBackup();
             Callouts.EndCallout(true);
             TrafficStopAndALPR.EndTrafficStop(false);
+            QuickTouchAndRadar.CruiseEnabled = false;
+            foreach (ActiveSpikeStrip s in QuickTouchAndRadar.ActiveSpikes)
+                if (s.PropEntity != null && s.PropEntity.Exists()) s.PropEntity.Delete();
+            QuickTouchAndRadar.ActiveSpikes.Clear();
         }
     }
 }
