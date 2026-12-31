@@ -18,10 +18,12 @@ namespace BlueLineLSPDFR
         private const int VK_F7 = 0x76;
         private const int VK_F10 = 0x79;
         private const int VK_B = 0x42;
+        private const int VK_C = 0x43;
 
         private bool _f7WasDown = false;
         private bool _f10WasDown = false;
         private bool _bWasDown = false;
+        private bool _cWasDown = false;
         private bool _wasOnCallout = false;
 
         private readonly ObjectPool _pool = new ObjectPool();
@@ -33,6 +35,7 @@ namespace BlueLineLSPDFR
         private NativeMenu _backupMenu;
         private NativeMenu _calloutMenu;
         private NativeMenu _aiChatMenu;
+        private NativeMenu _animMenu;
 
         private int _lastSlowTick = 0;
         private int _lastInputMs = 0;
@@ -58,6 +61,7 @@ namespace BlueLineLSPDFR
             _backupMenu = PartnerAndBackup.BuildMenu(_pool);
             _calloutMenu = Callouts.BuildMenu(_pool);
             _aiChatMenu = AiChat.BuildMenu(_pool);
+            _animMenu = OfficerAnimations.BuildMenu(_pool);
 
             AiChat.OpenStopMenuAction = () => _stopMenu.Visible = true;
             AiChat.OpenSuspectMenuAction = () => _suspectMenu.Visible = true;
@@ -72,6 +76,7 @@ namespace BlueLineLSPDFR
             _backupMenu.Parent = _mainMenu;
             _calloutMenu.Parent = _mainMenu;
             _aiChatMenu.Parent = _mainMenu;
+            _animMenu.Parent = _mainMenu;
 
             StyleMenu(_mainMenu, Color.FromArgb(245, 14, 22, 38));
             StyleMenu(_dutyMenu, Color.FromArgb(245, 22, 62, 132));
@@ -84,8 +89,8 @@ namespace BlueLineLSPDFR
             StyleMenu(_backupMenu, Color.FromArgb(245, 142, 24, 34));
             StyleMenu(_calloutMenu, Color.FromArgb(245, 14, 96, 108));
             StyleMenu(_aiChatMenu, Color.FromArgb(245, 18, 102, 64));
+            StyleMenu(_animMenu, Color.FromArgb(245, 68, 44, 112));
 
-            // --- 1-TAP PATROL CONTROLS RIGHT ON TOP MENU ---
             NativeListItem<string> quickStatus = new NativeListItem<string>("~b~Status", "Switch Available, Busy, Unavailable, or Off Duty.",
                 new string[] { "10-41 Available", "10-6 Busy", "10-7 Unavail", "10-42 Off Duty" });
             quickStatus.Activated += (s, e) =>
@@ -109,10 +114,6 @@ namespace BlueLineLSPDFR
             roadblockBtn.Activated += (s, e) => { _mainMenu.Visible = false; QuickTouchAndRadar.DeployBackupRoadblock(); };
             _mainMenu.Add(roadblockBtn);
 
-            NativeItem cruiseBtn = new NativeItem("~c~Cruise Control (Toggle)", "Locks current vehicle MPH until brake/gas.");
-            cruiseBtn.Activated += (s, e) => { _mainMenu.Visible = false; QuickTouchAndRadar.ToggleCruiseControl(); };
-            _mainMenu.Add(cruiseBtn);
-
             NativeItem k9Btn = new NativeItem("~w~K9 Attack / Sniff Car", "Orders active K9 to bite runner or sniff car.");
             k9Btn.Activated += (s, e) => { _mainMenu.Visible = false; QuickTouchAndRadar.TriggerK9Action(); };
             _mainMenu.Add(k9Btn);
@@ -121,8 +122,8 @@ namespace BlueLineLSPDFR
             mdtItem.Activated += (s, e) => { _mainMenu.Visible = false; VulcanMDT.Open(0); };
             _mainMenu.Add(mdtItem);
 
-            // --- DEPARTMENT SUBMENUS ---
             LinkSubmenu("~b~> Duty & Station HQ", "Status, Station Staff, Armory, Garage & Cells", _dutyMenu);
+            LinkSubmenu("~p~> Animations & Stance", "Auto on 10-41 | Override Pose or Walkstyle", _animMenu);
             LinkSubmenu("~y~> Traffic Stop & DUI", "Lights/Siren, Stops, Breathalyzer & Photo ID", _stopMenu);
             LinkSubmenu("~o~> Suspect & Medical", "Cuff, Escort, Search, Red Medic Bag & Load", _suspectMenu);
             LinkSubmenu("~r~> Backup & Tactical", "Code 2/3, Sheriff, SWAT, K9, Air-1, EMS, Tow", _backupMenu);
@@ -161,6 +162,7 @@ namespace BlueLineLSPDFR
             VulcanMDT.Process();
 
             QuickTouchAndRadar.Tick();
+            OfficerAnimations.Tick();
 
             if (!VulcanMDT.IsVisible)
             {
@@ -205,7 +207,6 @@ namespace BlueLineLSPDFR
                 AiChat.TickSlow();
                 PoliceData.ProcessCourtDocket();
 
-                // Award Career XP & Pay whenever a 911 callout finishes Code 4 while on duty
                 if (_wasOnCallout && Callouts.ActiveType == CalloutType.None && PoliceData.OnDuty)
                 {
                     _wasOnCallout = false;
@@ -310,6 +311,21 @@ namespace BlueLineLSPDFR
                 return;
             }
             _bWasDown = bDown;
+
+            // C key toggles Cruise Control while driving (when no menu/MDT is open)
+            short cState = GetAsyncKeyState(VK_C);
+            bool cDown = (cState & 0x8000) != 0;
+            bool cTapped = (cState & 0x0001) != 0;
+            if (((cDown && !_cWasDown) || (!cDown && !_cWasDown && cTapped))
+                && player.IsInVehicle() && !IsAnyMenuOpen() && !VulcanMDT.IsVisible
+                && Game.GameTime - _lastInputMs >= 280)
+            {
+                _lastInputMs = Game.GameTime;
+                _cWasDown = cDown;
+                QuickTouchAndRadar.ToggleCruiseControl();
+                return;
+            }
+            _cWasDown = cDown;
 
             if (VulcanMDT.IsVisible) return;
 
@@ -501,6 +517,7 @@ namespace BlueLineLSPDFR
                 _backupMenu.Visible = false;
                 _calloutMenu.Visible = false;
                 _aiChatMenu.Visible = false;
+                _animMenu.Visible = false;
             }
             else
             {
@@ -516,7 +533,7 @@ namespace BlueLineLSPDFR
                    (DutyAndTrunk.GarageMenu != null && DutyAndTrunk.GarageMenu.Visible) ||
                    (DutyAndTrunk.BookingMenu != null && DutyAndTrunk.BookingMenu.Visible) ||
                    _wardrobeMenu.Visible || _stopMenu.Visible || _suspectMenu.Visible ||
-                   _backupMenu.Visible || _calloutMenu.Visible || _aiChatMenu.Visible;
+                   _backupMenu.Visible || _calloutMenu.Visible || _aiChatMenu.Visible || _animMenu.Visible;
         }
 
         private void OnAborted(object sender, EventArgs e)
