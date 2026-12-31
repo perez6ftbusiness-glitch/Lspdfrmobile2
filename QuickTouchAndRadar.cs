@@ -17,43 +17,28 @@ namespace BlueLineLSPDFR
     {
         private const ulong HASH_SET_VEHICLE_TYRE_BURST = 0xEC6A0DEBFEE2A20A;
         private const ulong HASH_SET_VEHICLE_FORWARD_SPEED = 0xAB54A438726D25D5;
-        private const ulong HASH_SHOW_CURSOR_THIS_FRAME = 0xAAE7CE1D63167423;
-        private const ulong HASH_GET_CONTROL_NORMAL = 0xEC7E480E1A629CAB;
-        private const ulong HASH_IS_CONTROL_JUST_PRESSED = 0x580417101DDB492F;
 
-        // Cruise Control state
         public static bool CruiseEnabled = false;
         public static float CruiseSpeedMps = 0f;
 
-        // Radar state
         public static float RadarTargetMph = 0f;
-        public static string RadarTargetModel = "NONE";
-        public static bool RadarLocked = false;
+        public static string RadarTargetModel = "CLEAR";
         public static int RadarSpeedLimit = 55;
         private static int _lastRadarBeepMs = 0;
+        private static int _lastAmbientEventMs = 0;
 
-        // Active deployed spike strips
         public static readonly List<ActiveSpikeStrip> ActiveSpikes = new List<ActiveSpikeStrip>();
-
-        // Touch dock geometry (Top-Right under FPS counter)
-        private const float DOCK_X = 0.865f;
-        private const float DOCK_Y = 0.065f;
-        private const float BTN_W = 0.125f;
-        private const float BTN_H = 0.040f;
-        private const float BTN_GAP = 0.007f;
 
         public static void Tick()
         {
             Ped player = Game.Player.Character;
             int now = Game.GameTime;
 
-            // 1. Cruise Control logic
             if (player.IsInVehicle() && player.CurrentVehicle != null && player.CurrentVehicle.Exists())
             {
                 Vehicle v = player.CurrentVehicle;
                 if (CruiseEnabled)
                 {
-                    // Disengage if player presses brake or gas
                     bool touchingPedals = PoliceData.IsControlPressed(Control.VehicleBrake)
                         || PoliceData.IsControlPressed(Control.VehicleHandbrake)
                         || PoliceData.IsControlPressed(Control.VehicleAccelerate);
@@ -65,12 +50,10 @@ namespace BlueLineLSPDFR
                     }
                     else
                     {
-                        // Maintain locked speed smoothly
                         Function.Call((Hash)HASH_SET_VEHICLE_FORWARD_SPEED, v.Handle, CruiseSpeedMps);
                     }
                 }
 
-                // 2. Patrol Radar gun scanning ahead
                 if (PoliceData.OnDuty && v.ClassType == VehicleClass.Emergency)
                 {
                     UpdatePatrolRadar(v, now);
@@ -82,8 +65,50 @@ namespace BlueLineLSPDFR
                 RadarTargetMph = 0f;
             }
 
-            // 3. Spike strip collision detection against fleeing/nearby vehicles
             UpdateSpikeStrips(player);
+            UpdateAmbientPatrol(player, now);
+        }
+
+        private static void UpdateAmbientPatrol(Ped player, int now)
+        {
+            if (!PoliceData.OnDuty || PoliceData.CurrentDutyStatus != DutyStatus.Available) return;
+            if (TrafficStopAndALPR.State != StopState.None || Callouts.ActiveType != CalloutType.None) return;
+            if (!player.IsInVehicle() || now - _lastAmbientEventMs < 38000) return;
+            _lastAmbientEventMs = now;
+
+            // 65% chance: turn a nearby driver into a real speeder blasting past your radar
+            // 35% chance: random street fight / fleeing suspect nearby
+            int roll = PoliceData.Rng.Next(100);
+            if (roll < 65)
+            {
+                foreach (Vehicle v in World.GetNearbyVehicles(player.Position + player.ForwardVector * 55f, 45f))
+                {
+                    if (v == null || !v.Exists() || v == player.CurrentVehicle || v.ClassType == VehicleClass.Emergency) continue;
+                    Ped drv = v.Driver;
+                    if (drv == null || !drv.Exists() || drv.IsDead) continue;
+                    Function.Call(Hash.SET_DRIVE_TASK_CRUISE_SPEED, drv.Handle, 38f);
+                    Function.Call(Hash.TASK_VEHICLE_DRIVE_WANDER, drv.Handle, v.Handle, 38f, 786468);
+                    break;
+                }
+            }
+            else
+            {
+                Ped perp = null;
+                foreach (Ped p in World.GetNearbyPeds(player.Position + player.ForwardVector * 35f, 25f))
+                {
+                    if (p == null || !p.Exists() || p == player || p.IsDead || p.IsInVehicle()) continue;
+                    int pt = Function.Call<int>(Hash.GET_PED_TYPE, p.Handle);
+                    if (pt == 6 || pt == 27 || pt == 20) continue;
+                    perp = p;
+                    break;
+                }
+                if (perp != null)
+                {
+                    PedRecord rec = PoliceData.GetOrCreatePedRecord(perp, true, false);
+                    perp.Task.FleeFrom(player);
+                    PoliceData.Notify("~y~[Patrol]~w~ Suspicious runner spotted nearby (" + rec.FullName + ")!");
+                }
+            }
         }
 
         private static void UpdatePatrolRadar(Vehicle cruiser, int now)
@@ -113,7 +138,6 @@ namespace BlueLineLSPDFR
                 RadarTargetMph = target.Speed * 2.23694f;
                 RadarTargetModel = target.DisplayName ?? "VEHICLE";
 
-                // Beep if vehicle is speeding +15 MPH over limit
                 if (RadarTargetMph > RadarSpeedLimit + 14 && now - _lastRadarBeepMs > 2500)
                 {
                     _lastRadarBeepMs = now;
@@ -139,18 +163,16 @@ namespace BlueLineLSPDFR
                     continue;
                 }
 
-                // Check vehicles passing over spikes
                 foreach (Vehicle v in World.GetNearbyVehicles(s.Position, 3.8f))
                 {
                     if (v == null || !v.Exists()) continue;
                     if (player.IsInVehicle() && v == player.CurrentVehicle) continue;
 
-                    // Pop tires!
                     for (int tyre = 0; tyre < 6; tyre++)
                         Function.Call((Hash)HASH_SET_VEHICLE_TYRE_BURST, v.Handle, tyre, true, 1000.0f);
 
                     PoliceData.PlayRadioAck();
-                    PoliceData.Notify("~r~[SPIKE STRIP]~w~ Suspect tires burst!");
+                    PoliceData.Notify("~r~[SPIKE STRIP]~w~ Target vehicle tires burst!");
                 }
             }
         }
@@ -166,7 +188,7 @@ namespace BlueLineLSPDFR
             Vehicle v = player.CurrentVehicle;
             if (v.Speed < 2.5f)
             {
-                PoliceData.Notify("~y~Drive faster to set cruise speed.");
+                PoliceData.Notify("~y~Drive faster to lock cruise speed.");
                 return;
             }
 
@@ -221,12 +243,62 @@ namespace BlueLineLSPDFR
             }
         }
 
+        public static void DeployBackupRoadblock()
+        {
+            Ped anchor = (TrafficStopAndALPR.State == StopState.Pursuit && TrafficStopAndALPR.TargetDriver != null && TrafficStopAndALPR.TargetDriver.Exists())
+                ? TrafficStopAndALPR.TargetDriver
+                : Game.Player.Character;
+
+            Vector3 probe = anchor.Position + anchor.ForwardVector * 95f;
+            Vector3 roadPos = World.GetNextPositionOnStreet(probe);
+            if (roadPos == Vector3.Zero) roadPos = probe;
+
+            float crossHeading = (anchor.Heading + 85f) % 360f;
+            Vector3 right = anchor.RightVector;
+
+            for (int i = 0; i < 2; i++)
+            {
+                Vector3 carPos = roadPos + right * (i == 0 ? -3.0f : 3.0f);
+                Vehicle v = AppearanceAndFleet.SpawnVehicleByName(AppearanceAndFleet.GetRandomLspdCar(), carPos, crossHeading);
+                if (v == null || !v.Exists()) continue;
+
+                v.IsPersistent = true;
+                v.IsSirenActive = true;
+                Function.Call(Hash.SET_VEHICLE_HANDBRAKE, v.Handle, true);
+
+                Ped cop = AppearanceAndFleet.SpawnOfficerByModel(PedHash.Cop01SMY, carPos - anchor.ForwardVector * 2.0f, anchor.Heading + 180f, WeaponHash.CarbineRifle);
+                if (cop == null || !cop.Exists()) { v.Delete(); continue; }
+                cop.IsPersistent = true;
+                cop.BlockPermanentEvents = false;
+
+                Blip b = v.AddBlip();
+                b.Color = BlipColor.Blue;
+                b.Scale = 0.7f;
+                b.Name = "Roadblock Unit";
+
+                PartnerAndBackup.ActiveUnits.Add(new DispatchedUnit
+                {
+                    Role = ServiceRole.LocalPatrol,
+                    State = UnitState.OnScene,
+                    Veh = v,
+                    CrewPed = cop,
+                    AssignedRifle = WeaponHash.CarbineRifle,
+                    Destination = carPos,
+                    UnitBlip = b,
+                    SpawnTime = Game.GameTime,
+                    ArrivedTime = Game.GameTime,
+                    HoldingPerimeter = true,
+                    ArmedForAction = true
+                });
+            }
+
+            PoliceData.PlayRadioAck();
+            PoliceData.Notify("~b~[ROADBLOCK]~w~ 2-car police roadblock set ahead!");
+        }
+
         public static void TriggerK9Action()
         {
-            Ped me = Game.Player.Character;
             Ped dog = null;
-
-            // Find deployed K9 dog in active units
             foreach (DispatchedUnit u in PartnerAndBackup.ActiveUnits)
             {
                 if (u.Role == ServiceRole.K9Unit)
@@ -245,11 +317,10 @@ namespace BlueLineLSPDFR
 
             if (dog == null)
             {
-                PoliceData.Notify("~y~[K9]~w~ Dispatch a K9 Unit first from Backup menu!");
+                PoliceData.Notify("~y~[K9]~w~ Dispatch a K9 Unit first from Backup!");
                 return;
             }
 
-            // If suspect is fleeing or hostile nearby -> Attack/Bite!
             Ped suspect = null;
             if (TrafficStopAndALPR.State == StopState.Pursuit && TrafficStopAndALPR.TargetDriver != null && TrafficStopAndALPR.TargetDriver.Exists())
                 suspect = TrafficStopAndALPR.TargetDriver;
@@ -264,11 +335,10 @@ namespace BlueLineLSPDFR
             {
                 dog.BlockPermanentEvents = false;
                 Function.Call(Hash.TASK_COMBAT_PED, dog.Handle, suspect.Handle, 0, 16);
-                PoliceData.Notify("~r~[K9 Attack]~w~ K9 deployed on fleeing suspect!");
+                PoliceData.Notify("~r~[K9 Attack]~w~ K9 deployed on suspect!");
                 return;
             }
 
-            // Otherwise, sniff stopped vehicle for narcotics
             if (TrafficStopAndALPR.TargetVehicle != null && TrafficStopAndALPR.TargetVehicle.Exists())
             {
                 Vehicle tv = TrafficStopAndALPR.TargetVehicle;
@@ -295,145 +365,43 @@ namespace BlueLineLSPDFR
                 else
                 {
                     PoliceData.PlayRadioAck();
-                    PoliceData.Notify("~g~[K9 Clear]~w~ Dog showed no indication of narcotics.");
+                    PoliceData.Notify("~g~[K9 Clear]~w~ No narcotics detected.");
                 }
                 return;
             }
 
-            PoliceData.Notify("~y~[K9]~w~ No vehicle to sniff or fleeing suspect nearby.");
-        }
-
-        public static void TriggerSmartAction()
-        {
-            Ped player = Game.Player.Character;
-
-            // 1. In cruiser behind car -> toggle traffic stop
-            if (player.IsInVehicle())
-            {
-                TrafficStopAndALPR.TryToggleTrafficStop();
-                return;
-            }
-
-            // 2. On foot near cuffed ped -> load into cruiser or toggle cuff
-            Ped near = SuspectAndEvidence.FindNearestInteractablePed(4.5f);
-            if (near != null)
-            {
-                if (SuspectAndEvidence.IsCuffed(near))
-                {
-                    if (DutyAndTrunk.GetPlayerPatrolVehicle() != null && player.Position.DistanceTo(DutyAndTrunk.GetPlayerPatrolVehicle().Position) < 7f)
-                        SuspectAndEvidence.PutInCruiser(near);
-                    else
-                        SuspectAndEvidence.ToggleEscort(near);
-                }
-                else
-                {
-                    SuspectAndEvidence.ToggleCuffPed(near);
-                }
-                return;
-            }
-
-            PoliceData.Notify("~y~No vehicle ahead or subject nearby.");
+            PoliceData.Notify("~y~[K9]~w~ No stopped car to sniff or fleeing suspect nearby.");
         }
 
         public static void Draw()
         {
-            Function.Call((Hash)HASH_SHOW_CURSOR_THIS_FRAME);
-
-            float touchX = Function.Call<float>((Hash)HASH_GET_CONTROL_NORMAL, 0, 239);
-            float touchY = Function.Call<float>((Hash)HASH_GET_CONTROL_NORMAL, 0, 240);
-            bool tapped = Function.Call<bool>((Hash)HASH_IS_CONTROL_JUST_PRESSED, 0, 237)
-                || Function.Call<bool>((Hash)HASH_IS_CONTROL_JUST_PRESSED, 0, 24);
-
-            // 1. Draw Touch Action Dock (Top Right)
-            DrawTouchDock(touchX, touchY, tapped);
-
-            // 2. Draw Speedometer & Radar HUD (Bottom Right)
-            DrawVehicleHud();
-        }
-
-        private static void DrawTouchDock(float tx, float ty, bool tapped)
-        {
-            string[,] buttons =
-            {
-                { "⚡ ACTION", "Smart context action (Stop/Cuff)" },
-                { "🎙️ AI TALK", "Talk to nearest subject/driver" },
-                { "🚔 BACKUP", "Call Code 3 backup now" },
-                { "🦔 SPIKES", "Drop spike strip on road" },
-                { CruiseEnabled ? "⏱️ CRUISE: ON" : "⏱️ CRUISE", "Lock current vehicle speed" },
-                { "🐕 K9 UNIT", "Order dog to attack/sniff" }
-            };
-
-            for (int i = 0; i < buttons.GetLength(0); i++)
-            {
-                float by = DOCK_Y + (i * (BTN_H + BTN_GAP));
-                bool hovered = tx >= DOCK_X && tx <= DOCK_X + BTN_W && ty >= by && ty <= by + BTN_H;
-
-                UiColor fill = hovered ? UiRenderer.BgCardHover : UiRenderer.BgCard;
-                UiColor border = hovered ? UiRenderer.AccentBlue : UiRenderer.BorderDim;
-                if (i == 0) border = UiRenderer.StatusAmber;
-                if (i == 4 && CruiseEnabled) { fill = UiRenderer.BadgeBgGreen; border = UiRenderer.StatusGreen; }
-
-                UiRenderer.Card(DOCK_X, by, BTN_W, BTN_H, fill, border);
-                UiRenderer.Text(buttons[i, 0], DOCK_X + BTN_W * 0.5f, by + BTN_H * 0.16f, 0.22f, UiRenderer.TextPrimary, 4, 0);
-
-                if (hovered && tapped)
-                {
-                    HandleDockButtonPress(i);
-                }
-            }
-        }
-
-        private static void HandleDockButtonPress(int idx)
-        {
-            if (idx == 0) TriggerSmartAction();
-            else if (idx == 1)
-            {
-                Ped t = AiChat.FindTargetPed();
-                if (t != null) AiChat.AskPed(t, "Hello, I'm an officer. Do you have a second to talk?");
-                else PoliceData.Notify("~y~Move closer to a person or driver.");
-            }
-            else if (idx == 2) PartnerAndBackup.DispatchService(ServiceRole.LocalPatrol, 3);
-            else if (idx == 3) DeploySpikeStrip();
-            else if (idx == 4) ToggleCruiseControl();
-            else if (idx == 5) TriggerK9Action();
-        }
-
-        private static void DrawVehicleHud()
-        {
+            // Bottom-right clean Speedometer & Patrol Radar ONLY (no stuck mouse cursor!)
             Ped player = Game.Player.Character;
             if (!player.IsInVehicle() || player.CurrentVehicle == null || !player.CurrentVehicle.Exists()) return;
 
             Vehicle v = player.CurrentVehicle;
             int speedMph = (int)(v.Speed * 2.23694f);
 
-            float w = 0.170f, h = 0.054f;
-            float left = 0.795f, top = 0.770f;
+            float w = 0.175f, h = 0.052f;
+            float left = 0.790f, top = 0.770f;
 
-            // Speedometer card
             UiColor border = CruiseEnabled ? UiRenderer.StatusGreen : UiRenderer.BorderDim;
             UiRenderer.Card(left, top, w, h, new UiColor(12, 16, 24, 215), border);
+            UiRenderer.Text(speedMph + " MPH", left + 0.012f, top + 0.008f, 0.37f, UiRenderer.TextPrimary, 4, 1);
 
-            string speedText = speedMph + " MPH";
-            UiRenderer.Text(speedText, left + 0.012f, top + 0.008f, 0.38f, UiRenderer.TextPrimary, 4, 1);
+            string statusText = CruiseEnabled ? ("CRUISE: " + (int)(CruiseSpeedMps * 2.23694f)) : (v.CurrentGear == 0 ? "GEAR: R" : "GEAR: " + v.CurrentGear);
+            UiRenderer.Text(statusText, left + w - 0.010f, top + 0.013f, 0.20f, CruiseEnabled ? UiRenderer.StatusGreen : UiRenderer.TextMuted, 4, 2);
 
-            string statusText = CruiseEnabled ? ("CRUISE: " + (int)(CruiseSpeedMps * 2.23694f) + " MPH") : (v.CurrentGear == 0 ? "GEAR: R" : "GEAR: " + v.CurrentGear);
-            UiColor statColor = CruiseEnabled ? UiRenderer.StatusGreen : UiRenderer.TextMuted;
-            UiRenderer.Text(statusText, left + w - 0.010f, top + 0.012f, 0.20f, statColor, 4, 2);
-
-            // Radar display if in emergency vehicle
             if (PoliceData.OnDuty && v.ClassType == VehicleClass.Emergency)
             {
-                float rH = 0.038f;
+                float rH = 0.036f;
                 float rTop = top - rH - 0.006f;
                 bool speeding = RadarTargetMph > RadarSpeedLimit + 14;
-                UiColor rBorder = speeding ? UiRenderer.StatusRed : UiRenderer.BorderDim;
+                UiRenderer.Card(left, rTop, w, rH, new UiColor(10, 14, 22, 215), speeding ? UiRenderer.StatusRed : UiRenderer.BorderDim);
+                UiRenderer.Text("RADAR", left + 0.008f, rTop + 0.005f, 0.21f, UiRenderer.AccentBlue, 4, 1);
 
-                UiRenderer.Card(left, rTop, w, rH, new UiColor(10, 14, 22, 215), rBorder);
-                UiRenderer.Text("RADAR", left + 0.008f, rTop + 0.006f, 0.21f, UiRenderer.AccentBlue, 4, 1);
-
-                string rText = RadarTargetMph > 1.0f ? ((int)RadarTargetMph + " MPH  (" + RadarTargetModel + ")") : "SEARCHING...";
-                UiColor rCol = speeding ? UiRenderer.StatusRed : UiRenderer.TextPrimary;
-                UiRenderer.Text(rText, left + 0.046f, rTop + 0.006f, 0.21f, rCol, 0, 1);
+                string rText = RadarTargetMph > 1.0f ? ((int)RadarTargetMph + " MPH  " + UiRenderer.Clip(RadarTargetModel, 9)) : "SCANNING...";
+                UiRenderer.Text(rText, left + 0.048f, rTop + 0.005f, 0.21f, speeding ? UiRenderer.StatusRed : UiRenderer.TextPrimary, 0, 1);
             }
         }
     }
